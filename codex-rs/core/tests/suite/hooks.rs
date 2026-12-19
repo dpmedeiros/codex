@@ -6896,6 +6896,119 @@ async fn cancelled_hook_keeps_the_childs_pending_input(after_send: bool) -> Resu
 }
 
 #[tokio::test]
+async fn guide_evidence_uses_the_attempt_that_produced_a_resampled_patch() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    skip_if_host_windows!(Ok(()));
+
+    const GUIDE: &str = "Coding policy fixture. Run tests.";
+    const GUIDE_HASH: &str = "2b4311e337725724e4d3d290baffa4bb431296c7bfc8a232810a7dea63a073f0";
+    const CALL: &str = "resampled-mixed-patch";
+    const FILE: &str = "guide-attempt-probe.md";
+    let server = start_mock_server().await;
+    let responses = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_response_created("first-attempt"),
+                ev_assistant_message("provisional", r#"{"p_deny":95}"#),
+                ev_completed("first-attempt"),
+            ]),
+            sse(vec![
+                ev_response_created("second-attempt"),
+                ev_apply_patch_custom_tool_call(
+                    CALL,
+                    &format!("*** Begin Patch\n*** Add File: {FILE}\n+fixture\n*** End Patch"),
+                ),
+                ev_completed("second-attempt"),
+            ]),
+            sse(vec![
+                ev_response_created("follow-up"),
+                ev_assistant_message("done", "Done."),
+                ev_completed("follow-up"),
+            ]),
+        ],
+    )
+    .await;
+    let mut builder = test_codex()
+        .with_pre_build_hook(|home| {
+            write_lifecycle_hooks(home, &["PreModelRequest"]).expect("write request observer");
+            let path = home.join("guides").join("coding.md");
+            fs::create_dir_all(path.parent().expect("guide directory"))
+                .expect("create guide directory");
+            fs::write(&path, GUIDE).expect("write registered guide");
+            let config = home.join("hooks.json");
+            let mut hooks: Value = serde_json::from_slice(&fs::read(&config).expect("read hooks"))
+                .expect("parse hooks");
+            let log = home.join("pre_tool_use_hook_log.jsonl");
+            let denial = json!({"hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": "fixture leaves the workspace unchanged",
+            }});
+            let command = format!(
+                "cat >> '{}'; echo >> '{}'; printf '%s' '{denial}'",
+                log.display(),
+                log.display(),
+            );
+            hooks["hooks"]["PreToolUse"] = json!([{
+                "matcher": "apply_patch",
+                "hooks": [{
+                    "type": "command",
+                    "command": command,
+                    "inputVersion": 2,
+                    "guideRequirements": [{
+                        "id": "coding",
+                        "revision": "r2",
+                        "path": path,
+                        "sha256": GUIDE_HASH,
+                    }],
+                }],
+            }]);
+            fs::write(config, hooks.to_string()).expect("write guide hook");
+        })
+        .with_config(|config| {
+            config.developer_instructions = Some(GUIDE.to_string());
+            trust_discovered_hooks(config);
+        });
+    let test = builder.build(&server).await?;
+    // Use the real reconsideration policy on a root thread, where guide
+    // evidence is in scope. This is the same policy injection as the budget tests.
+    test.codex.thread_extension_data().insert(
+        codex_guardian_reviewer::ReviewResponseSelection::new(
+            /*reconsider_denials*/ true,
+            /*deny_threshold_basis_points*/ Some(9_000),
+        ),
+    );
+    test.submit_turn("Propose the synthetic patch.").await?;
+
+    let requests = responses.requests();
+    assert_eq!(requests.len(), 3);
+    assert_eq!(requests[0].input(), requests[1].input());
+    assert!(
+        requests[1]
+            .message_input_texts("developer")
+            .contains(&GUIDE.to_string())
+    );
+    let pre = wait_for_hook_inputs(test.codex_home_path(), "PreModelRequest", /*count*/ 2).await?;
+    assert_eq!(pre[0]["request_id"], pre[1]["request_id"]);
+    assert_eq!(pre[0]["attempt_number"], 1);
+    assert_eq!(pre[1]["attempt_number"], 2);
+
+    let captures = read_pre_tool_use_hook_inputs(test.codex_home_path())?;
+    assert_eq!(captures.len(), 1);
+    let payload = &captures[0];
+    assert_eq!(payload["tool_use_id"], CALL);
+    assert_eq!(
+        payload["guides"],
+        json!([{"id": "coding", "revision": "r2", "delivery": "confirmed"}])
+    );
+    assert_eq!(payload["input_ref"]["request_id"], pre[1]["request_id"]);
+    assert_eq!(payload["input_ref"]["attempt"], pre[1]["attempt_number"]);
+    assert!(!test.config.cwd.as_path().join(FILE).exists());
+    Ok(())
+}
+
+#[tokio::test]
 async fn model_request_observer_reports_cancellation() -> Result<()> {
     core_test_support::skip_if_no_network!(Ok(()));
     let server = start_mock_server().await;
