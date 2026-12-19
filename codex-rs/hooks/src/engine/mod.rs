@@ -157,6 +157,7 @@ pub(crate) enum ConfiguredHandlerKind {
         command: String,
         env: HashMap<String, String>,
         r#async: bool,
+        guide_requirements: Vec<codex_protocol::hooks::GuideRequirement>,
     },
     McpTool {
         expected_app_connector_id: Option<&'static str>,
@@ -258,6 +259,15 @@ impl ConfiguredHandler {
             ConfiguredHandlerKind::Command { r#async: true, .. } => HookExecutionMode::Async,
             ConfiguredHandlerKind::Command { r#async: false, .. }
             | ConfiguredHandlerKind::McpTool { .. } => HookExecutionMode::Sync,
+        }
+    }
+
+    pub(crate) fn guide_requirements(&self) -> &[codex_protocol::hooks::GuideRequirement] {
+        match &self.kind {
+            ConfiguredHandlerKind::Command {
+                guide_requirements, ..
+            } => guide_requirements,
+            ConfiguredHandlerKind::McpTool { .. } => &[],
         }
     }
 

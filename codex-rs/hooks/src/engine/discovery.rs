@@ -731,7 +731,25 @@ fn append_matcher_groups(
                     on_failure,
                     include_workspace_roots,
                     additional_context_limit,
+                    input_version,
+                    guide_requirements,
                 } => {
+                    if !guide_requirements.is_empty()
+                        && (input_version != Some(2)
+                            || event_name != HookEventName::PreToolUse
+                            || source.source != HookSource::User
+                            || r#async
+                            || !crate::guide_delivery::valid_requirements(&guide_requirements))
+                    {
+                        source.record_load_failure(
+                            format!(
+                                "guideRequirements require a valid v2 synchronous user PreToolUse hook in {}",
+                                source.path.display(),
+                            ),
+                            warnings,
+                        );
+                        continue;
+                    }
                     let command = if cfg!(windows) {
                         command_windows.unwrap_or(command)
                     } else {
@@ -773,6 +791,8 @@ fn append_matcher_groups(
                         status_message: status_message.clone(),
                         on_failure,
                         include_workspace_roots,
+                        input_version,
+                        guide_requirements: guide_requirements.clone(),
                         additional_context_limit: additional_context_limit
                             .filter(|limit| *limit != DEFAULT_HOOK_OUTPUT_TOKEN_LIMIT),
                     };
@@ -785,6 +805,7 @@ fn append_matcher_groups(
                             command,
                             env: source.env.clone(),
                             r#async: runs_async,
+                            guide_requirements,
                         },
                         timeout_sec,
                         status_message,
@@ -1318,6 +1339,8 @@ mod tests {
                 on_failure: None,
                 include_workspace_roots: false,
                 additional_context_limit: None,
+                input_version: None,
+                guide_requirements: Vec::new(),
             }],
         }
     }
@@ -1336,6 +1359,8 @@ mod tests {
                 on_failure: None,
                 include_workspace_roots: false,
                 additional_context_limit: Some(additional_context_limit),
+                input_version: None,
+                guide_requirements: Vec::new(),
             }],
         }
     }
@@ -1767,6 +1792,7 @@ mod tests {
                     command: "echo hello".to_string(),
                     r#async: false,
                     env: std::collections::HashMap::new(),
+                    guide_requirements: Vec::new(),
                 },
             }]
         );
@@ -1810,6 +1836,7 @@ mod tests {
                     command: "echo hello".to_string(),
                     r#async: false,
                     env: std::collections::HashMap::new(),
+                    guide_requirements: Vec::new(),
                 },
             }]
         );
@@ -1843,6 +1870,8 @@ mod tests {
                         on_failure: None,
                         include_workspace_roots: false,
                         additional_context_limit: None,
+                        input_version: None,
+                        guide_requirements: Vec::new(),
                     },
                     HookHandlerConfig::Command {
                         command: "echo clamped".to_string(),
@@ -1853,6 +1882,8 @@ mod tests {
                         on_failure: None,
                         include_workspace_roots: false,
                         additional_context_limit: None,
+                        input_version: None,
+                        guide_requirements: Vec::new(),
                     },
                 ],
             }],
@@ -1937,6 +1968,8 @@ mod tests {
                     on_failure: None,
                     include_workspace_roots: false,
                     additional_context_limit: None,
+                    input_version: None,
+                    guide_requirements: Vec::new(),
                 }],
             }],
         );
@@ -2130,6 +2163,8 @@ mod tests {
                         on_failure: None,
                         include_workspace_roots: false,
                         additional_context_limit: None,
+                        input_version: None,
+                        guide_requirements: Vec::new(),
                     }],
                 }],
                 ..Default::default()
@@ -2163,6 +2198,8 @@ mod tests {
                     on_failure: None,
                     include_workspace_roots: false,
                     additional_context_limit: None,
+                    input_version: None,
+                    guide_requirements: Vec::new(),
                 }],
             }],
         );
@@ -2180,6 +2217,7 @@ mod tests {
                 .to_string(),
                 env: std::collections::HashMap::new(),
                 r#async: false,
+                guide_requirements: Vec::new(),
             }
         );
     }

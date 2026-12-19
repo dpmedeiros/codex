@@ -967,6 +967,7 @@ fn map_hook_handler_to_api(handler: CoreHookHandlerConfig) -> ConfiguredHookHand
             on_failure,
             include_workspace_roots,
             additional_context_limit,
+            ..
         } => ConfiguredHookHandler::Command {
             command,
             command_windows,

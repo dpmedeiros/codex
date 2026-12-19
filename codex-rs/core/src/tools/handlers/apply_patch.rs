@@ -565,6 +565,7 @@ pub(crate) async fn prepare_intercepted_patch(
         tool_cwd,
         &target_environments,
         context_policy,
+        /*direct*/ false,
     )
     .or_cancel(&tool_ctx.cancellation_token)
     .await

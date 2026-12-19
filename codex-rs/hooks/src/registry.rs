@@ -347,6 +347,24 @@ impl Hooks {
         self.engine.run_pre_tool_use(request).await
     }
 
+    pub fn guide_requirements(&self) -> Vec<codex_protocol::hooks::GuideRequirement> {
+        self.engine
+            .handlers
+            .iter()
+            .flat_map(ConfiguredHandler::guide_requirements)
+            .cloned()
+            .collect()
+    }
+
+    pub async fn run_pre_tool_use_with_guide_evidence(
+        &self,
+        request: PreToolUseRequest,
+        proof: Option<&crate::GuideInputProof>,
+        paths: &serde_json::Value,
+    ) -> PreToolUseOutcome {
+        crate::events::pre_tool_use::run_with_guides(&self.engine, request, proof, paths).await
+    }
+
     pub async fn run_permission_request(
         &self,
         request: PermissionRequestRequest,

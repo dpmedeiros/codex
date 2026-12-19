@@ -88,6 +88,15 @@ pub(crate) async fn run(
     engine: &ClaudeHooksEngine,
     request: PreToolUseRequest,
 ) -> PreToolUseOutcome {
+    run_with_guides(engine, request, None, &Value::Null).await
+}
+
+pub(crate) async fn run_with_guides(
+    engine: &ClaudeHooksEngine,
+    request: PreToolUseRequest,
+    proof: Option<&crate::GuideInputProof>,
+    paths: &Value,
+) -> PreToolUseOutcome {
     let matched: Vec<_> = select_handlers(&engine.handlers, &request)
         .into_iter()
         .cloned()
@@ -115,20 +124,47 @@ pub(crate) async fn run(
         }
     };
 
-    let results = dispatcher::execute_handlers(
+    let uses_guides = matched
+        .iter()
+        .any(|handler| !handler.guide_requirements().is_empty());
+    let results = dispatcher::execute_handlers_with_progress(
         engine,
         matched,
         &input,
         request.cwd.as_path(),
         Some(request.turn_id.clone()),
+        /*metadata*/ None,
         parse_completed,
+        |handler, input| {
+            let requirements = handler.guide_requirements();
+            if requirements.is_empty() {
+                return input;
+            }
+            std::borrow::Cow::Owned(crate::guide_delivery::command_input(
+                input.into_owned(),
+                requirements,
+                proof,
+                paths,
+            ))
+        },
+        |_| {},
     )
     .await;
 
-    let should_block = results.iter().any(|result| result.data.should_block);
+    let rewrote_input = results
+        .iter()
+        .any(|result| result.data.updated_input.is_some());
+    let incompatible_rewrite = uses_guides && rewrote_input;
+    let should_block =
+        incompatible_rewrite || results.iter().any(|result| result.data.should_block);
     let block_reason = results
         .iter()
-        .find_map(|result| result.data.block_reason.clone());
+        .find_map(|result| result.data.block_reason.clone())
+        .or_else(|| {
+            incompatible_rewrite.then(|| {
+                "PreToolUse guide evidence cannot be reused after a tool input rewrite".to_string()
+            })
+        });
     let additional_contexts = common::flatten_additional_contexts(
         results
             .iter()
@@ -866,6 +902,7 @@ mod tests {
                 command: "echo hook".to_string(),
                 r#async,
                 env: std::collections::HashMap::new(),
+                guide_requirements: Vec::new(),
             },
         }
     }
