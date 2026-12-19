@@ -20,6 +20,13 @@ COMMAND = "cat GUIDE.md REQUIRED.md 2>/dev/null"
 OUTPUT = "Run tests.\n"
 SPILL_COMMAND = "printf BEGIN; head -c 16000 /dev/zero | tr '\\000' x; printf END"
 POLL_COMMAND = "printf 'first chunk\\n'; read -r line < release; printf 'last chunk\\n'; exit 7"
+COLLECTION_CAP_BYTES = 1024 * 1024
+CAPPED_CHUNK_BYTES = 1280 * 1024
+CAPPED_CHUNK_END = "early collection complete\n"
+CAPPED_POLL_COMMAND = (
+    f"head -c {CAPPED_CHUNK_BYTES} /dev/zero | tr '\\000' x; "
+    "printf 'early collection complete\\n'; read -r line < release; printf 'last chunk\\n'"
+)
 CAPTURE = (
     "import json, pathlib, sys\n"
     "with pathlib.Path(sys.argv[1]).open('a', encoding='utf-8') as log:\n"
@@ -37,18 +44,24 @@ def command_item(call_id, command, **options):
             "name": "exec_command", "arguments": json.dumps(args)}
 
 
-def poll_item(output):
+def poll_item(output, call_id="poll-call"):
     match = re.search(r"session ID (\d+)", output)
     if not match:
         raise AssertionError("running command did not return its session ID")
     args = {"session_id": int(match[1]), "chars": "", "yield_time_ms": 5_000}
-    return {"type": "function_call", "call_id": "poll-call",
+    return {"type": "function_call", "call_id": call_id,
             "name": "write_stdin", "arguments": json.dumps(args)}
 
 
 def release_command(project):
     with (project / "release").open("w", encoding="utf-8") as pipe:
         pipe.write("continue\n")
+
+
+def assert_collection_was_capped(output):
+    omitted = CAPPED_CHUNK_BYTES + len(CAPPED_CHUNK_END) - COLLECTION_CAP_BYTES
+    if f"... {omitted} bytes omitted ..." not in output or CAPPED_CHUNK_END not in output:
+        raise AssertionError("first tool result did not contain the observed collection omission and end marker")
 
 
 def sse(index, item):
@@ -91,6 +104,16 @@ class ScriptedTurns:
             threading.Thread(target=release_command, args=(self.project,), daemon=True).start()
             return sse(stage, poll)
         if stage == 6:
+            return sse(stage, command_item("capped-start", CAPPED_POLL_COMMAND, yield_time_ms=2_500))
+        if stage == 7:
+            output = tool_output(request, "capped-start")
+            assert_collection_was_capped(output)
+            if len(read_captures(self.legacy)) != 4:
+                raise AssertionError("received PostToolUse before the capped command finished")
+            poll = poll_item(output, "capped-poll")
+            threading.Thread(target=release_command, args=(self.project,), daemon=True).start()
+            return sse(stage, poll)
+        if stage == 8:
             return sse(stage, {"type": "message", "id": "done", "role": "assistant",
                                "content": [{"type": "output_text", "text": "Done."}]})
         raise ValueError(f"unexpected additional request {stage}")
@@ -271,11 +294,16 @@ class TestFixtureHelpers(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "session ID"):
             poll_item("Process exited with code 0")
 
+    def test_model_render_warning_alone_does_not_establish_collection_loss(self):
+        output = "Warning: truncated output (original token count: 320000)\n" + CAPPED_CHUNK_END
+        with self.assertRaisesRegex(AssertionError, "collection omission"):
+            assert_collection_was_capped(output)
+
 
 class CheckBashOutcomes(unittest.TestCase):
     def check_legacy_captures(self, requests, captures):
-        self.assertEqual(len(requests), 6)
-        self.assertEqual(len(captures), 4)
+        self.assertEqual(len(requests), 8)
+        self.assertEqual(len(captures), 5)
         by_call = payloads_by_call(captures)
         for call_id, exit_code in (("read-both", 0), ("missing-required", 1)):
             with self.subTest(call=call_id):
@@ -290,14 +318,24 @@ class CheckBashOutcomes(unittest.TestCase):
         self.assertEqual(by_call["poll-start"]["tool_response"], "last chunk\n")
         self.assertIn("exited with code 7", tool_output(requests[5], "poll-call"))
         self.assertNotIn("execution", by_call["poll-start"])
+        self.assertNotIn("capped-poll", by_call)
+        self.assertEqual(by_call["capped-start"]["tool_input"], {"command": CAPPED_POLL_COMMAND})
+        self.assertEqual(by_call["capped-start"]["tool_response"], "last chunk\n")
+        self.assertIn("exited with code 0", tool_output(requests[7], "capped-poll"))
+        self.assertNotIn("execution", by_call["capped-start"])
 
     def check_candidate_captures(self, captures, legacy):
-        self.assertEqual(len(captures), 4)
+        self.assertEqual(len(captures), 5)
         by_call = payloads_by_call(captures)
         legacy_by_call = payloads_by_call(legacy)
-        expected = (("read-both", 0, False, False), ("missing-required", 1, False, False),
-                    ("render-cut", 0, True, False), ("poll-start", 7, False, True))
-        for call_id, exit_code, truncated, earlier in expected:
+        expected = (
+            ("read-both", 0, False, False, False),
+            ("missing-required", 1, False, False, False),
+            ("render-cut", 0, False, True, False),
+            ("poll-start", 7, False, False, True),
+            ("capped-start", 0, True, False, True),
+        )
+        for call_id, exit_code, collection_truncated, response_truncated, earlier in expected:
             with self.subTest(call=call_id):
                 payload = by_call[call_id]
                 self.assertEqual(payload["tool_response"], legacy_by_call[call_id]["tool_response"])
@@ -307,10 +345,11 @@ class CheckBashOutcomes(unittest.TestCase):
                 self.assertIs(type(execution["exit_code"]), int)
                 self.assertEqual(execution["exit_code"], exit_code)
                 self.assertEqual(execution["failure"], "nonzero_exit" if exit_code else None)
-                self.assertIs(execution["collection_truncated"], False)
-                self.assertIs(execution["response_truncated"], truncated)
+                self.assertIs(execution["collection_truncated"], collection_truncated,
+                              f"{call_id} collection history must survive terminal polling")
+                self.assertIs(execution["response_truncated"], response_truncated)
                 self.assertIs(execution["earlier_output"], earlier)
-                self.assertIs(execution["complete"], not (truncated or earlier))
+                self.assertIs(execution["complete"], not (collection_truncated or response_truncated or earlier))
 
 
 def main():
