@@ -89,6 +89,7 @@ pub(crate) fn preview(
 pub(crate) async fn run(
     engine: &ClaudeHooksEngine,
     request: PreToolUseRequest,
+    human_approval_enabled: bool,
 ) -> PreToolUseOutcome {
     let matched: Vec<_> = select_handlers(&engine.handlers, &request)
         .into_iter()
@@ -124,7 +125,11 @@ pub(crate) async fn run(
         &input,
         request.cwd.as_path(),
         Some(request.turn_id.clone()),
-        parse_completed,
+        if human_approval_enabled {
+            parse_completed_with_human_approval
+        } else {
+            parse_completed
+        },
     )
     .await;
 
@@ -232,6 +237,27 @@ fn parse_completed(
     run_result: HandlerRunResult,
     turn_id: Option<String>,
 ) -> dispatcher::ParsedHandler<PreToolUseHandlerData> {
+    parse_completed_with_policy(
+        handler, run_result, turn_id, /*human_approval_enabled*/ false,
+    )
+}
+
+fn parse_completed_with_human_approval(
+    handler: &ConfiguredHandler,
+    run_result: HandlerRunResult,
+    turn_id: Option<String>,
+) -> dispatcher::ParsedHandler<PreToolUseHandlerData> {
+    parse_completed_with_policy(
+        handler, run_result, turn_id, /*human_approval_enabled*/ true,
+    )
+}
+
+fn parse_completed_with_policy(
+    handler: &ConfiguredHandler,
+    run_result: HandlerRunResult,
+    turn_id: Option<String>,
+    human_approval_enabled: bool,
+) -> dispatcher::ParsedHandler<PreToolUseHandlerData> {
     let mut entries = Vec::new();
     let mut status = HookRunStatus::Completed;
     let mut should_block = false;
@@ -252,7 +278,9 @@ fn parse_completed(
             Some(0) => {
                 let trimmed_stdout = run_result.stdout.trim();
                 if trimmed_stdout.is_empty() {
-                } else if let Some(parsed) = output_parser::parse_pre_tool_use(&run_result.stdout) {
+                } else if let Some(parsed) =
+                    output_parser::parse_pre_tool_use(&run_result.stdout, human_approval_enabled)
+                {
                     if let Some(system_message) = parsed.universal.system_message {
                         entries.push(HookOutputEntry {
                             kind: HookOutputEntryKind::Warning,
@@ -387,6 +415,7 @@ mod tests {
     use super::command_input;
     use super::latest_updated_input;
     use super::parse_completed;
+    use super::parse_completed_with_human_approval;
     use super::preview;
     use crate::engine::ConfiguredHandler;
     use crate::engine::HandlerRunResult;
@@ -640,7 +669,7 @@ mod tests {
 
     #[test]
     fn permission_decision_ask_preserves_the_reason_for_a_human_prompt() {
-        let parsed = parse_completed(
+        let parsed = parse_completed_with_human_approval(
             &handler(),
             run_result(
                 Some(0),
@@ -681,7 +710,7 @@ mod tests {
                 decision["permissionDecisionReason"] = serde_json::json!(reason);
             }
             let stdout = serde_json::json!({ "hookSpecificOutput": decision }).to_string();
-            let parsed = parse_completed(
+            let parsed = parse_completed_with_human_approval(
                 &handler(),
                 run_result(Some(0), &stdout, ""),
                 Some("turn-1".to_string()),

@@ -825,7 +825,7 @@ with Path(sys.argv[1]).open("a", encoding="utf-8") as handle:
             tool_target_is_remote: None,
             tool_input: serde_json::json!({ "command": "echo hello", "workspace_roots": ["nested value"] }),
             review_only: false,
-        })
+        }, /*human_approval_enabled*/ false)
         .await;
 
         assert!(!outcome.should_block);
@@ -944,23 +944,26 @@ async fn requirements_managed_hooks_execute_windows_command_override() {
     );
 
     let outcome = engine
-        .run_pre_tool_use(PreToolUseRequest {
-            session_id: ThreadId::new(),
-            turn_id: "turn-1".to_string(),
-            subagent: None,
-            cwd: cwd(),
-            tool_cwd: None,
-            transcript_path: None,
-            model: "gpt-test".to_string(),
-            permission_mode: "default".to_string(),
-            tool_name: "Bash".to_string(),
-            matcher_aliases: Vec::new(),
-            tool_use_id: "tool-1".to_string(),
-            parent_tool_use_id: None,
-            tool_target_is_remote: None,
-            tool_input: serde_json::json!({ "command": "echo hello" }),
-            review_only: false,
-        })
+        .run_pre_tool_use(
+            PreToolUseRequest {
+                session_id: ThreadId::new(),
+                turn_id: "turn-1".to_string(),
+                subagent: None,
+                cwd: cwd(),
+                tool_cwd: None,
+                transcript_path: None,
+                model: "gpt-test".to_string(),
+                permission_mode: "default".to_string(),
+                tool_name: "Bash".to_string(),
+                matcher_aliases: Vec::new(),
+                tool_use_id: "tool-1".to_string(),
+                parent_tool_use_id: None,
+                tool_target_is_remote: None,
+                tool_input: serde_json::json!({ "command": "echo hello" }),
+                review_only: false,
+            },
+            /*human_approval_enabled*/ false,
+        )
         .await;
 
     assert!(!outcome.should_block);
@@ -2470,23 +2473,26 @@ print(json.dumps({
     );
 
     let outcome = engine
-        .run_pre_tool_use(PreToolUseRequest {
-            session_id: ThreadId::new(),
-            turn_id: "turn-1".to_string(),
-            subagent: None,
-            cwd: cwd(),
-            tool_cwd: None,
-            transcript_path: None,
-            model: "gpt-test".to_string(),
-            permission_mode: "default".to_string(),
-            tool_name: "Bash".to_string(),
-            matcher_aliases: Vec::new(),
-            tool_use_id: "tool-1".to_string(),
-            parent_tool_use_id: None,
-            tool_target_is_remote: None,
-            tool_input: serde_json::json!({ "command": "echo hello" }),
-            review_only: false,
-        })
+        .run_pre_tool_use(
+            PreToolUseRequest {
+                session_id: ThreadId::new(),
+                turn_id: "turn-1".to_string(),
+                subagent: None,
+                cwd: cwd(),
+                tool_cwd: None,
+                transcript_path: None,
+                model: "gpt-test".to_string(),
+                permission_mode: "default".to_string(),
+                tool_name: "Bash".to_string(),
+                matcher_aliases: Vec::new(),
+                tool_use_id: "tool-1".to_string(),
+                parent_tool_use_id: None,
+                tool_target_is_remote: None,
+                tool_input: serde_json::json!({ "command": "echo hello" }),
+                review_only: false,
+            },
+            /*human_approval_enabled*/ false,
+        )
         .await;
 
     assert_eq!(outcome.hook_events.len(), 1);
@@ -3462,7 +3468,9 @@ async fn mcp_tool_hooks_expand_event_input_and_apply_pre_tool_decisions() {
         }),
         Arc::new(executor),
     );
-    let outcome = engine.run_pre_tool_use(request).await;
+    let outcome = engine
+        .run_pre_tool_use(request, /*human_approval_enabled*/ false)
+        .await;
 
     assert!(outcome.should_block);
     assert_eq!(

@@ -51,8 +51,10 @@ class NativeApprovalCandidate(unittest.TestCase):
 
         binary = os.environ.get("CODEX_TEST_BINARY", "/usr/bin/codex")
         groups = [("PreToolUse", ".*", ASK)]
-        with patch.object(runtime_fixture, "App", ApprovalClient), fixture(binary, respond, groups) as (
-            app, scratch, _home, _log, _requests
+        config = "\n[features]\npre_tool_use_human_approval = true\n"
+        with (
+            patch.object(runtime_fixture, "App", ApprovalClient),
+            fixture(binary, respond, groups, config) as (app, scratch, _home, _log, _requests),
         ):
             marker = scratch / "marker.txt"
             marker.write_text("base\n", encoding="utf-8")
