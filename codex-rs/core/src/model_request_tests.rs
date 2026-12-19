@@ -36,6 +36,7 @@ async fn interceptors_forward_before_completion_in_order_and_cancel_upstream() {
                 interrupt: None,
                 consumer_dropped,
                 settlement_started: Default::default(),
+                guide_input_proof: None,
             }
             .map(|event| {
                 event.event.map_err(|error| {

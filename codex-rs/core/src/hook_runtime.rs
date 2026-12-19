@@ -224,6 +224,7 @@ pub(crate) async fn run_pre_tool_use_hooks(
     tool_cwd: Option<codex_utils_path_uri::PathUri>,
     target_environments: &[&str],
     context_policy: PreToolUseContextPolicy,
+    direct: bool,
 ) -> PreToolUseHookResult {
     let PreToolUsePayload {
         tool_name,
@@ -260,13 +261,32 @@ pub(crate) async fn run_pre_tool_use_hooks(
     let preview_runs = hooks.preview_pre_tool_use(&request);
     emit_hook_started_events(sess, turn_context, preview_runs).await;
 
+    let parsed_paths = if direct
+        && is_patch
+        && parent_tool_use_id.is_none()
+        && tool_target_is_remote == Some(false)
+        && context_policy == PreToolUseContextPolicy::Publish
+    {
+        tool_input
+            .get("command")
+            .and_then(Value::as_str)
+            .and_then(guide_patch_paths)
+    } else {
+        None
+    };
+    let proof = parsed_paths
+        .as_ref()
+        .and(step_context.guide_input_proof.as_deref());
+    let paths = parsed_paths.unwrap_or(Value::Null);
     let PreToolUseOutcome {
         hook_events,
         should_block,
         block_reason,
         additional_contexts,
         updated_input,
-    } = hooks.run_pre_tool_use(request).await;
+    } = hooks
+        .run_pre_tool_use_with_guide_evidence(request, proof, &paths)
+        .await;
     match context_policy {
         PreToolUseContextPolicy::Publish => {
             emit_hook_completed_events(sess, turn_context, hook_events).await;
@@ -297,6 +317,31 @@ pub(crate) async fn run_pre_tool_use_hooks(
             tool_name.name()
         ))
     }
+}
+
+fn guide_patch_paths(patch: &str) -> Option<Value> {
+    use codex_apply_patch::Hunk;
+    let parsed = codex_apply_patch::parse_patch(patch).ok()?;
+    let mut paths = Vec::new();
+    for hunk in parsed.hunks {
+        let mut add_path = |operation, path: std::path::PathBuf| {
+            paths.push(serde_json::json!({"op":operation, "path":path}));
+        };
+        match hunk {
+            Hunk::AddFile { path, .. } => add_path("add", path),
+            Hunk::DeleteFile { path } => add_path("delete", path),
+            Hunk::UpdateFile {
+                path, move_path, ..
+            } => match move_path {
+                Some(destination) => {
+                    add_path("move_from", path);
+                    add_path("move_to", destination);
+                }
+                None => add_path("update", path),
+            },
+        }
+    }
+    (!paths.is_empty()).then_some(Value::Array(paths))
 }
 
 #[allow(deprecated)]

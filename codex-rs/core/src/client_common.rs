@@ -250,6 +250,7 @@ impl From<Result<ResponseEvent>> for SamplingEvent {
 
 /// A sampling consumer receives the hook outcome with the provider event it settles.
 pub(crate) struct SamplingStream {
+    pub(crate) guide_input_proof: Option<Arc<codex_hooks::GuideInputProof>>,
     pub(crate) upstream_request_id: Option<String>,
     pub(crate) routing_affinity: Option<codex_http_client::ChatGptRoutingAffinity>,
     pub(crate) rx_event: mpsc::Receiver<SamplingEvent>,

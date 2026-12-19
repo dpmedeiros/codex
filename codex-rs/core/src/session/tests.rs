@@ -312,6 +312,7 @@ impl StepContext {
             native_realtime_origin: Default::default(),
             worker_self_stop: None,
             source_response_id: Default::default(),
+            guide_input_proof: None,
             turn_cancellation: tokio_util::sync::CancellationToken::new(),
             preempt: turn
                 .config
@@ -2076,6 +2077,8 @@ async fn refresh_runtime_config_refreshes_hooks() -> anyhow::Result<()> {
                     on_failure: None,
                     include_workspace_roots: false,
                     additional_context_limit: None,
+                    input_version: None,
+                    guide_requirements: Vec::new(),
                 }],
             },
         };
