@@ -904,7 +904,7 @@ fn append_matcher_groups(
 
             let NormalizedHandler {
                 config,
-                kind,
+                mut kind,
                 timeout_sec,
                 status_message,
                 additional_context_limit,
@@ -982,6 +982,15 @@ fn append_matcher_groups(
             } else {
                 hook_trust_status(source.is_managed, builtin, &current_hash, trusted_hash)
             };
+            // Bypassing hook trust allows execution with the ordinary payload.
+            // Guide evidence requires explicit trust in this declaration.
+            if trust_status != HookTrustStatus::Trusted
+                && let ConfiguredHandlerKind::Command {
+                    guide_requirements, ..
+                } = &mut kind
+            {
+                guide_requirements.clear();
+            }
             let handler = match &kind {
                 ConfiguredHandlerKind::Command {
                     command, r#async, ..
