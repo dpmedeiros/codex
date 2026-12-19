@@ -1286,7 +1286,8 @@ pub(crate) async fn apply_pre_tool_use(
         PreToolUseHookResult::Blocked(reason) => Err(PreToolUseError::Blocked(reason)),
         PreToolUseHookResult::RequireHumanApproval(reason) => {
             if tool.is_third_party_tool()
-                || invocation.tool_name != ToolName::plain("exec_command")
+                || invocation.tool_name.name != "exec_command"
+                || !invocation.tool_name.is_default_namespace()
                 || !matches!(invocation.source, ToolCallSource::Direct)
             {
                 return Err(PreToolUseError::Blocked(
