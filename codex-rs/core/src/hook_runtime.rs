@@ -16,9 +16,12 @@ use codex_hooks::PermissionRequestOutcome;
 use codex_hooks::PermissionRequestRequest;
 use codex_hooks::PostToolUseOutcome;
 use codex_hooks::PostToolUseRequest;
+use codex_hooks::PreSkillUseRequest;
 use codex_hooks::PreToolUseOutcome;
 use codex_hooks::PreToolUseRequest;
 use codex_hooks::SessionStartOutcome;
+use codex_hooks::SkillActivationCaller;
+use codex_hooks::SkillActivationIdentity;
 use codex_hooks::StartHookTarget;
 use codex_hooks::StopHookTarget;
 use codex_hooks::StopOutcome;
@@ -48,7 +51,9 @@ use codex_protocol::protocol::InternalSessionSource;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::protocol::WarningEvent;
+use codex_protocol::user_input::UserInput;
 use codex_rollout::state_db;
+use codex_skills::collect_explicit_skill_mentions;
 use codex_thread_store::ReadThreadParams;
 use codex_user_input::ResolvedUserInput;
 use codex_utils_absolute_path::AbsolutePathBuf;
@@ -773,6 +778,71 @@ pub(crate) async fn run_legacy_after_agent_hook(
     true
 }
 
+/// Preview exact selections against the current host catalog before dependency preparation.
+/// This preflight can stop the turn, but it does not attest to the eventual source or injection.
+pub(crate) async fn check_structured_host_skill_selections(
+    sess: &Arc<Session>,
+    turn: &Arc<TurnContext>,
+    inputs: &[UserInput],
+) -> bool {
+    let hooks = sess.hooks();
+    if !hooks.has_pre_skill_use() {
+        return false;
+    }
+
+    let selections = inputs
+        .iter()
+        .filter(|input| matches!(input, UserInput::Skill { path, .. } if path.is_absolute()))
+        .cloned()
+        .collect::<Vec<_>>();
+    if selections.is_empty() {
+        return false;
+    }
+
+    let environments = turn.initial_environments.refresh_readiness();
+    if !environments
+        .resolve_env(/*target*/ None)
+        .is_ok_and(|env| !env.environment().is_remote())
+    {
+        return false;
+    }
+    let snapshot = sess.host_skills_for_step(turn, &environments).await;
+    let skills =
+        collect_explicit_skill_mentions(&selections, snapshot.outcome(), &Default::default());
+    let agent_type = thread_spawn_subagent_hook_context(sess, turn).map(|agent| agent.agent_type);
+    for skill in skills {
+        if skill.remote_plugin_id.is_some() {
+            continue;
+        }
+        let request = PreSkillUseRequest {
+            session_id: sess.session_id().to_string(),
+            turn_id: turn.sub_id.clone(),
+            invocation_id: uuid::Uuid::new_v4().to_string(),
+            #[allow(deprecated)]
+            cwd: turn.cwd.to_path_buf(),
+            caller: SkillActivationCaller {
+                agent_id: sess.thread_id.to_string(),
+                agent_type: agent_type.clone(),
+            },
+            skill: SkillActivationIdentity {
+                id: skill.name,
+                source_path: skill.path_to_skills_md.inferred_native_path_string(),
+                scope: skill.scope,
+                plugin: skill.plugin_id,
+            },
+        };
+        emit_hook_started_events(sess, turn, hooks.preview_pre_skill_use(&request)).await;
+        let outcome = hooks.run_pre_skill_use(request).await;
+        emit_hook_completed_events(sess, turn, outcome.hook_events).await;
+        if let Some(reason) = outcome.block_reason {
+            sess.send_event(turn, EventMsg::Warning(WarningEvent { message: reason }))
+                .await;
+            return true;
+        }
+    }
+    false
+}
+
 pub(crate) async fn inspect_pending_input(
     sess: &Arc<Session>,
     turn_context: &Arc<TurnContext>,
@@ -1079,6 +1149,7 @@ fn hook_run_analytics_payload(
 fn hook_run_metric_tags(run: &HookRunSummary) -> [(&'static str, &'static str); 5] {
     let hook_name = match run.event_name {
         HookEventName::PreToolUse => "PreToolUse",
+        HookEventName::PreSkillUse => "PreSkillUse",
         HookEventName::PermissionRequest => "PermissionRequest",
         HookEventName::PostToolUse => "PostToolUse",
         HookEventName::PreCompact => "PreCompact",

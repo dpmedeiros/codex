@@ -26,10 +26,11 @@ pub use engine::dispatcher::hook_execution_mode_label;
 pub use engine::dispatcher::hook_handler_type_label;
 pub use events::common::SubagentHookContext;
 /// Hook event names as they appear in hooks JSON and config files.
-pub const HOOK_EVENT_NAMES: [&str; 14] = [
+pub const HOOK_EVENT_NAMES: [&str; 15] = [
     "PreModelRequest",
     "PostModelRequest",
     "PreToolUse",
+    "PreSkillUse",
     "PermissionRequest",
     "PostToolUse",
     "PreCompact",
@@ -48,8 +49,9 @@ pub const HOOK_EVENT_NAMES: [&str; 14] = [
 /// Other events can appear in hooks JSON, but Codex ignores their matcher
 /// fields because those events do not dispatch against a tool, compaction
 /// trigger, session-start source, or session-end reason.
-pub const HOOK_EVENT_NAMES_WITH_MATCHERS: [&str; 9] = [
+pub const HOOK_EVENT_NAMES_WITH_MATCHERS: [&str; 10] = [
     "PreToolUse",
+    "PreSkillUse",
     "PermissionRequest",
     "PostToolUse",
     "PreCompact",
@@ -73,6 +75,10 @@ pub use events::permission_request::PermissionRequestOutcome;
 pub use events::permission_request::PermissionRequestRequest;
 pub use events::post_tool_use::PostToolUseOutcome;
 pub use events::post_tool_use::PostToolUseRequest;
+pub use events::pre_skill_use::PreSkillUseOutcome;
+pub use events::pre_skill_use::PreSkillUseRequest;
+pub use events::pre_skill_use::SkillActivationCaller;
+pub use events::pre_skill_use::SkillActivationIdentity;
 pub use events::pre_tool_use::PreToolUseOutcome;
 pub use events::pre_tool_use::PreToolUseRequest;
 pub use events::session_end::SessionEndOutcome;
@@ -106,6 +112,7 @@ pub use types::HookResult;
 pub fn hook_event_key_label(event_name: HookEventName) -> &'static str {
     match event_name {
         HookEventName::PreToolUse => "pre_tool_use",
+        HookEventName::PreSkillUse => "pre_skill_use",
         HookEventName::PermissionRequest => "permission_request",
         HookEventName::PostToolUse => "post_tool_use",
         HookEventName::PreCompact => "pre_compact",

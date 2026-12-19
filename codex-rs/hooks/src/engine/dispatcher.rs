@@ -65,6 +65,7 @@ pub(crate) fn matching_handlers<'a>(
         .filter(move |handler| handler.event_name == event_name)
         .filter(move |handler| match event_name {
             HookEventName::PreToolUse
+            | HookEventName::PreSkillUse
             | HookEventName::PermissionRequest
             | HookEventName::PostToolUse
             | HookEventName::SessionStart
@@ -372,6 +373,7 @@ pub(crate) fn scope_for_event(event_name: HookEventName) -> HookScope {
             HookScope::Thread
         }
         HookEventName::PreToolUse
+        | HookEventName::PreSkillUse
         | HookEventName::PermissionRequest
         | HookEventName::PostToolUse
         | HookEventName::PreCompact
@@ -388,6 +390,7 @@ pub(crate) fn scope_for_event(event_name: HookEventName) -> HookScope {
 pub(crate) fn hook_event_name_label(event_name: HookEventName) -> &'static str {
     match event_name {
         HookEventName::PreToolUse => "PreToolUse",
+        HookEventName::PreSkillUse => "PreSkillUse",
         HookEventName::PermissionRequest => "PermissionRequest",
         HookEventName::PostToolUse => "PostToolUse",
         HookEventName::PreCompact => "PreCompact",
