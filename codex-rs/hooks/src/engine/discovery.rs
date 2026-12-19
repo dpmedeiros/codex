@@ -691,6 +691,18 @@ fn append_matcher_groups(
             }
         };
         for (handler_index, handler) in group.hooks.iter().cloned().enumerate() {
+            if event_name == HookEventName::PreSkillUse
+                && !matches!(handler, HookHandlerConfig::Command { r#async: false, .. })
+            {
+                source.record_load_failure(
+                    format!(
+                        "PreSkillUse requires a synchronous command hook in {}",
+                        source.path.display()
+                    ),
+                    warnings,
+                );
+                continue;
+            }
             let on_failure = match &handler {
                 HookHandlerConfig::Command { on_failure, .. }
                 | HookHandlerConfig::McpTool { on_failure, .. } => *on_failure,

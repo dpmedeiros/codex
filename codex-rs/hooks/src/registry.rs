@@ -380,6 +380,27 @@ impl Hooks {
         self.engine.run_post_compact(request).await
     }
 
+    pub fn has_pre_skill_use(&self) -> bool {
+        self.engine
+            .handlers
+            .iter()
+            .any(|handler| handler.event_name == HookEventName::PreSkillUse)
+    }
+
+    pub fn preview_pre_skill_use(
+        &self,
+        request: &crate::PreSkillUseRequest,
+    ) -> Vec<codex_protocol::protocol::HookRunSummary> {
+        crate::events::pre_skill_use::preview(&self.engine.handlers, request)
+    }
+
+    pub async fn run_pre_skill_use(
+        &self,
+        request: crate::PreSkillUseRequest,
+    ) -> crate::PreSkillUseOutcome {
+        crate::events::pre_skill_use::run(&self.engine, request).await
+    }
+
     pub fn preview_user_prompt_submit(
         &self,
         request: &UserPromptSubmitRequest,

@@ -25,6 +25,7 @@ use crate::environment_selection::TurnEnvironmentSnapshot;
 use crate::feedback_tags;
 use crate::guardian::GuardianInput;
 use crate::hook_environment_executor::with_environment_hooks;
+use crate::hook_runtime::check_structured_host_skill_selections;
 use crate::hook_runtime::drain_async_hook_results;
 use crate::hook_runtime::legacy_notify_input_messages;
 use crate::hook_runtime::run_legacy_after_agent_hook;
@@ -390,6 +391,18 @@ pub(crate) async fn run_turn(
     let user_input = input_for_extensions(&input);
     let allow_plugin_mentions = sess.isolation != SessionIsolation::Explicit
         && !crate::guardian::is_basic_session_source(&turn_context.session_source);
+    if allow_plugin_mentions {
+        let blocked = cancellation_token
+            .run_until_cancelled(check_structured_host_skill_selections(
+                &sess,
+                &turn_context,
+                &user_input,
+            ))
+            .await;
+        if blocked != Some(false) {
+            return Ok(None);
+        }
+    }
     let McpStartupRequirements {
         required_servers,
         required_plugins,
