@@ -54,6 +54,8 @@ pub(crate) struct StepContext {
     /// Existing serving review flag, retained only for shadow logging.
     pub(crate) guardian_probe: Option<bool>,
     pub(crate) hook_rewrote_input: bool,
+    /// Bound to the invocation that owns this copy of the step.
+    pub(crate) hook_human_approval_reason: Option<String>,
     pub(crate) turn: Arc<TurnContext>,
     /// Cancels work owned by this turn, independently of steers or session shutdown.
     pub(crate) turn_cancellation: CancellationToken,

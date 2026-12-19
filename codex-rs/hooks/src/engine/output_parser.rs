@@ -18,6 +18,8 @@ pub(crate) struct PreToolUseOutput {
     pub block_reason: Option<String>,
     pub additional_context: Option<String>,
     pub updated_input: Option<serde_json::Value>,
+    pub asks_for_human_approval: bool,
+    pub human_approval_reason: Option<String>,
     pub invalid_reason: Option<String>,
 }
 
@@ -134,8 +136,19 @@ pub(crate) fn parse_pre_tool_use(stdout: &str) -> Option<PreToolUseOutput> {
             || output.permission_decision_reason.is_some()
             || output.updated_input.is_some()
     });
+    let asks_for_human_approval = hook_specific_output.is_some_and(|output| {
+        matches!(
+            output.permission_decision,
+            Some(PreToolUsePermissionDecisionWire::Ask)
+        )
+    });
     let invalid_reason = unsupported_pre_tool_use_universal(&universal).or_else(|| {
-        if use_hook_specific_decision {
+        if asks_for_human_approval && (decision.is_some() || reason.is_some()) {
+            Some(
+                "PreToolUse hook combined permissionDecision:ask with a legacy decision"
+                    .to_string(),
+            )
+        } else if use_hook_specific_decision {
             hook_specific_output.and_then(unsupported_pre_tool_use_hook_specific_output)
         } else {
             unsupported_pre_tool_use_legacy_decision(decision.as_ref(), reason.as_deref())
@@ -172,11 +185,21 @@ pub(crate) fn parse_pre_tool_use(stdout: &str) -> Option<PreToolUseOutput> {
         None
     };
 
+    let human_approval_reason = if asks_for_human_approval && invalid_reason.is_none() {
+        hook_specific_output
+            .and_then(|output| output.permission_decision_reason.as_deref())
+            .and_then(trimmed_reason)
+    } else {
+        None
+    };
+
     Some(PreToolUseOutput {
         universal,
         block_reason,
         additional_context,
         updated_input,
+        asks_for_human_approval,
+        human_approval_reason,
         invalid_reason,
     })
 }
@@ -459,7 +482,16 @@ fn unsupported_pre_tool_use_hook_specific_output(
                 })
             }
             Some(PreToolUsePermissionDecisionWire::Ask) => {
-                Some("PreToolUse hook returned unsupported permissionDecision:ask".to_string())
+                let reason = output
+                    .permission_decision_reason
+                    .as_deref()
+                    .unwrap_or_default()
+                    .trim();
+                (reason.is_empty() || reason.len() > 1024 || reason.chars().any(char::is_control))
+                    .then(|| {
+                        "PreToolUse ask requires a single-line reason of at most 1024 bytes"
+                            .to_string()
+                    })
             }
             Some(PreToolUsePermissionDecisionWire::Deny) => {
                 if output

@@ -488,6 +488,12 @@ pub(crate) async fn intercept_apply_patch(
     else {
         return Ok(None);
     };
+    if tool_ctx.step_context.hook_human_approval_reason.is_some() {
+        return Err(FunctionCallError::Blocked(
+            "PreToolUse human approval is unavailable for intercepted apply_patch calls"
+                .to_string(),
+        ));
+    }
     if tool_ctx.cancellation_token.is_cancelled() {
         return Err(FunctionCallError::Blocked(
             "tool call cancelled".to_string(),
@@ -572,6 +578,12 @@ pub(crate) async fn prepare_intercepted_patch(
     match pre_outcome {
         PreToolUseHookResult::Blocked(reason) => {
             return Err(FunctionCallError::Blocked(reason));
+        }
+        PreToolUseHookResult::RequireHumanApproval(_) => {
+            return Err(FunctionCallError::Blocked(
+                "PreToolUse human approval is unavailable for intercepted apply_patch calls"
+                    .to_string(),
+            ));
         }
         PreToolUseHookResult::Continue {
             updated_input: None,
