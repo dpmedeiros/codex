@@ -47,6 +47,7 @@ impl CapturedStream {
         timed_out: bool,
         output_drained: bool,
         earlier_output: bool,
+        collection_truncated: bool,
     ) -> BashExecutionOutcome {
         let (state, failure) = match (timed_out, exit_code) {
             (true, _) => (
@@ -60,7 +61,6 @@ impl CapturedStream {
                 Some(BashExecutionFailure::NonzeroExit),
             ),
         };
-        let collection_truncated = self.omitted_bytes != 0;
         let complete = if collection_truncated || earlier_output || self.lossy_utf8 || timed_out {
             Some(false)
         } else {

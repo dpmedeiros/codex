@@ -45,6 +45,8 @@ const REMOTE_OUTPUT_DRAIN_GRACE: Duration = Duration::from_secs(5);
 pub(crate) struct OutputBuffers<const MAX_BYTES: usize = UNIFIED_EXEC_OUTPUT_MAX_BYTES> {
     pub(super) pending: HeadTailBuffer<MAX_BYTES>,
     pub(super) transcript: HeadTailBuffer<MAX_BYTES>,
+    /// At least one completed collection dropped bytes through its capture cap.
+    pub(super) collection_truncated: bool,
 }
 
 impl<const MAX_BYTES: usize> OutputBuffers<MAX_BYTES> {
