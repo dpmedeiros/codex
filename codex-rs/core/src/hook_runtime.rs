@@ -10,6 +10,7 @@ use std::time::Duration;
 use codex_analytics::CompactionTrigger;
 use codex_analytics::HookRunFact;
 use codex_analytics::build_track_events_context;
+use codex_features::Feature;
 use codex_hooks::InterruptRequest;
 use codex_hooks::PermissionRequestDecision;
 use codex_hooks::PermissionRequestOutcome;
@@ -268,7 +269,15 @@ pub(crate) async fn run_pre_tool_use_hooks(
         additional_contexts,
         updated_input,
         human_approval_reason,
-    } = hooks.run_pre_tool_use(request).await;
+    } = hooks
+        .run_pre_tool_use(
+            request,
+            turn_context
+                .config
+                .features
+                .enabled(Feature::PreToolUseHumanApproval),
+        )
+        .await;
     match context_policy {
         PreToolUseContextPolicy::Publish => {
             emit_hook_completed_events(sess, turn_context, hook_events).await;
