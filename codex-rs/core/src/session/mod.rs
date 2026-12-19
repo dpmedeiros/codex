@@ -5339,6 +5339,7 @@ impl Session {
             serving_assessment: None,
             guardian_probe: None,
             hook_rewrote_input: false,
+            hook_human_approval_reason: None,
             turn_cancellation: cancellation_token.clone(),
             preempt: turn_context
                 .config

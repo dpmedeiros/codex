@@ -85,6 +85,7 @@ pub(crate) struct HookRuntimeOutcome {
 
 pub(crate) enum PreToolUseHookResult {
     Continue { updated_input: Option<Value> },
+    RequireHumanApproval(String),
     Blocked(String),
 }
 
@@ -266,6 +267,7 @@ pub(crate) async fn run_pre_tool_use_hooks(
         block_reason,
         additional_contexts,
         updated_input,
+        human_approval_reason,
     } = hooks.run_pre_tool_use(request).await;
     match context_policy {
         PreToolUseContextPolicy::Publish => {
@@ -278,6 +280,23 @@ pub(crate) async fn run_pre_tool_use_hooks(
     }
 
     if !should_block {
+        if let Some(reason) = human_approval_reason {
+            if updated_input.is_some() {
+                return PreToolUseHookResult::Blocked(
+                    "PreToolUse cannot combine a human approval request with an input rewrite"
+                        .to_string(),
+                );
+            }
+            if context_policy != PreToolUseContextPolicy::Publish
+                || tool_name != &HookToolName::bash()
+                || reason.len() > 4096
+            {
+                return PreToolUseHookResult::Blocked(
+                    "PreToolUse human approval is unavailable for this tool call".to_string(),
+                );
+            }
+            return PreToolUseHookResult::RequireHumanApproval(reason);
+        }
         return PreToolUseHookResult::Continue { updated_input };
     }
 
