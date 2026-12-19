@@ -50,6 +50,15 @@ impl HookToolName {
         }
     }
 
+    /// Gives a namespaced native spawn the usual spawn matchers and keeps its payload name.
+    pub(crate) fn with_native_spawn_aliases(mut self) -> Self {
+        if self.name != "spawn_agent" {
+            self.matcher_aliases
+                .extend(["spawn_agent".to_string(), "Agent".to_string()]);
+        }
+        self
+    }
+
     /// Returns the hook identity historically used for shell-like tools.
     pub(crate) fn bash() -> Self {
         Self::new("Bash")

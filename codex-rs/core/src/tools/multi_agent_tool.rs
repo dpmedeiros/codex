@@ -3,6 +3,7 @@
 
 use crate::session::session::Session;
 use crate::tools::context::ToolInvocation;
+use crate::tools::hook_names::HookToolName;
 use crate::tools::registry::CoreToolRuntime;
 use codex_tools::JsonSchema;
 use codex_tools::ResponsesApiNamespace;
@@ -140,6 +141,10 @@ impl ToolExecutor<ToolInvocation> for MultiAgentV2ToolOverrides {
 }
 
 impl CoreToolRuntime for MultiAgentV2ToolOverrides {
+    fn hook_tool_name(&self, tool_name: &ToolName) -> HookToolName {
+        self.handler.hook_tool_name(tool_name)
+    }
+
     fn wait_until_ready<'a>(&'a self, session: &'a Arc<Session>) -> Option<BoxFuture<'a, ()>> {
         self.handler.wait_until_ready(session)
     }

@@ -8,6 +8,8 @@ use crate::tools::handlers::multi_agents::collab_tool_call_status;
 use crate::tools::handlers::multi_agents_spec::SpawnAgentToolOptions;
 use crate::tools::handlers::multi_agents_spec::create_spawn_agent_tool_v2;
 use crate::tools::handlers::multi_agents_v2::message_tool::message_content;
+use crate::tools::hook_names::HookToolName;
+use crate::tools::registry::function_hook_tool_name;
 use crate::turn_timing::now_unix_timestamp_ms;
 use codex_protocol::ThreadId;
 use codex_tools::ToolSpec;
@@ -201,6 +203,10 @@ async fn handle_spawn_agent(
 }
 
 impl CoreToolRuntime for Handler {
+    fn hook_tool_name(&self, tool_name: &ToolName) -> HookToolName {
+        function_hook_tool_name(tool_name).with_native_spawn_aliases()
+    }
+
     fn matches_kind(&self, payload: &ToolPayload) -> bool {
         matches!(payload, ToolPayload::Function { .. })
     }
