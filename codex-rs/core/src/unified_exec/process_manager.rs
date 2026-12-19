@@ -82,6 +82,7 @@ use codex_network_proxy::NetworkProxy;
 use codex_protocol::config_types::ShellEnvironmentPolicy;
 use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::error::SandboxErr;
+use codex_protocol::hooks::BashExecutionOutcome;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ExecCommandSource;
 use codex_protocol::protocol::TerminalInteractionEvent;
@@ -169,6 +170,25 @@ pub(crate) fn exec_env_policy_from_shell_policy(
             .map(std::string::ToString::to_string)
             .collect(),
     }
+}
+
+async fn collected_execution_outcome(
+    process: &UnifiedExecProcess,
+    current: &HeadTailBuffer<UNIFIED_EXEC_OUTPUT_MAX_BYTES>,
+    output: &CapturedStream,
+    exit_code: Option<i32>,
+) -> BashExecutionOutcome {
+    let handles = process.output_handles();
+    let buffers = handles.output_buffer.lock().await;
+    let pending_bytes = buffers.pending.total_bytes();
+    // The transcript counts produced bytes even after an earlier call has drained them.
+    let earlier_output = buffers
+        .transcript
+        .total_bytes()
+        .saturating_sub(pending_bytes)
+        > current.total_bytes();
+    let drained = handles.output_closed.is_cancelled() && pending_bytes == 0;
+    output.execution_outcome(exit_code, process.timed_out(), drained, earlier_output)
 }
 
 fn env_overlay_for_exec_server(
@@ -949,6 +969,16 @@ impl UnifiedExecProcessManager {
             (None, exit_code)
         };
 
+        let hook_execution = if response_process_id.is_none()
+            && !prepared.turn_environment.environment().is_remote()
+        {
+            Some(
+                collected_execution_outcome(&process, &collected_output, &collected, exit_code)
+                    .await,
+            )
+        } else {
+            None
+        };
         let response = ExecCommandToolOutput {
             event_call_id: context.call_id.clone(),
             chunk_id,
@@ -965,6 +995,7 @@ impl UnifiedExecProcessManager {
             exit_code,
             original_token_count: Some(original_token_count),
             hook_command: Some(prepared.hook_command.clone()),
+            hook_execution,
             tool_cwd: (!prepared.turn_environment.environment().is_remote())
                 .then(|| prepared.cwd.clone()),
         };
@@ -1210,6 +1241,14 @@ impl UnifiedExecProcessManager {
             }
         };
 
+        let hook_execution = if process_id.is_none() && tool_cwd.is_some() {
+            Some(
+                collected_execution_outcome(&process, &collected_output, &collected, exit_code)
+                    .await,
+            )
+        } else {
+            None
+        };
         let response = ExecCommandToolOutput {
             event_call_id,
             chunk_id,
@@ -1221,6 +1260,7 @@ impl UnifiedExecProcessManager {
             exit_code,
             original_token_count: Some(original_token_count),
             hook_command: Some(hook_command),
+            hook_execution,
             tool_cwd,
         };
 

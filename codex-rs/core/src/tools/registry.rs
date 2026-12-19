@@ -40,6 +40,7 @@ use codex_extension_api::ToolCallOutcome;
 use codex_extension_api::ToolPolicy;
 use codex_history::CodexHarnessMetadata;
 use codex_history::ResponseItemEnvelope;
+use codex_protocol::hooks::BashExecutionOutcome;
 use codex_protocol::models::FunctionCallOutputPayload;
 use codex_protocol::models::ResponseInputItem;
 use codex_protocol::models::ResponseItem;
@@ -425,6 +426,7 @@ pub(crate) struct PostToolUsePayload {
     pub(crate) tool_input: Value,
     /// Tool result exposed at `tool_response`.
     pub(crate) tool_response: Value,
+    pub(crate) execution: Option<BashExecutionOutcome>,
 }
 
 /// Captured with the tool plan; review runs after hooks using the rewritten arguments.
@@ -1353,6 +1355,7 @@ fn function_post_tool_use_payload(
     }
 
     Some(PostToolUsePayload {
+        execution: None,
         tool_cwd: result.post_tool_use_cwd(),
         tool_name,
         tool_use_id: result.post_tool_use_id(&invocation.call_id),

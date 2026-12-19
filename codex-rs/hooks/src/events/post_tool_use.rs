@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use codex_protocol::ThreadId;
+use codex_protocol::hooks::BashExecutionOutcome;
 use codex_protocol::protocol::HookCompletedEvent;
 use codex_protocol::protocol::HookEventName;
 use codex_protocol::protocol::HookOutputEntry;
@@ -40,6 +41,7 @@ pub struct PostToolUseRequest {
     pub parent_tool_use_id: Option<String>,
     pub tool_input: Value,
     pub tool_response: Value,
+    pub execution: Option<BashExecutionOutcome>,
 }
 
 #[derive(Debug)]
@@ -106,13 +108,24 @@ pub(crate) async fn run(
         }
     };
 
-    let results = dispatcher::execute_handlers(
+    let versioned_input = request
+        .execution
+        .filter(|_| matched.iter().any(ConfiguredHandler::uses_versioned_input))
+        .map(|execution| {
+            let mut versioned = input.clone();
+            versioned["execution"] = serde_json::json!(execution);
+            versioned
+        });
+    let results = dispatcher::execute_handlers_with_progress(
         engine,
         matched,
         &input,
         request.cwd.as_path(),
         Some(request.turn_id.clone()),
+        /*metadata*/ None,
         parse_completed,
+        versioned_input.as_ref(),
+        |_| {},
     )
     .await;
 
@@ -641,6 +654,7 @@ mod tests {
                 command: "python3 post_tool_use_hook.py".to_string(),
                 r#async,
                 env: std::collections::HashMap::new(),
+                input_version: None,
             },
         }
     }
@@ -677,6 +691,7 @@ mod tests {
             parent_tool_use_id: None,
             tool_input: json!({ "command": "echo hello" }),
             tool_response: json!({"ok": true}),
+            execution: None,
         }
     }
 }
