@@ -707,6 +707,7 @@ impl CoreToolRuntime for McpHandler {
         let tool_response =
             result.post_tool_use_response(&invocation.call_id, &invocation.payload)?;
         Some(PostToolUsePayload {
+            execution: None,
             tool_cwd: result.post_tool_use_cwd(),
             tool_name: self.hook_tool_name(),
             tool_use_id: invocation.call_id.to_string(),
@@ -1016,6 +1017,7 @@ mod tests {
                     }],
                     "structuredContent": { "bytes": 5 }
                 }),
+                execution: None,
             })
         );
 

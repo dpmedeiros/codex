@@ -157,6 +157,7 @@ pub(crate) enum ConfiguredHandlerKind {
         command: String,
         env: HashMap<String, String>,
         r#async: bool,
+        input_version: Option<u8>,
     },
     McpTool {
         expected_app_connector_id: Option<&'static str>,
@@ -181,6 +182,16 @@ pub(crate) struct HandlerRunResult {
 }
 
 impl ConfiguredHandler {
+    pub(crate) fn uses_versioned_input(&self) -> bool {
+        matches!(
+            self.kind,
+            ConfiguredHandlerKind::Command {
+                input_version: Some(2),
+                ..
+            }
+        )
+    }
+
     fn event_input<'a>(
         &self,
         input: &'a Value,
