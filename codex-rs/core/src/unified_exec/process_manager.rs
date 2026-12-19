@@ -188,7 +188,13 @@ async fn collected_execution_outcome(
         .saturating_sub(pending_bytes)
         > current.total_bytes();
     let drained = handles.output_closed.is_cancelled() && pending_bytes == 0;
-    output.execution_outcome(exit_code, process.timed_out(), drained, earlier_output)
+    output.execution_outcome(
+        exit_code,
+        process.timed_out(),
+        drained,
+        earlier_output,
+        buffers.collection_truncated,
+    )
 }
 
 fn env_overlay_for_exec_server(
@@ -1792,6 +1798,10 @@ impl UnifiedExecProcessManager {
                 break StopReason::Deadline;
             }
         };
+
+        if collected.omitted_bytes() != 0 {
+            output_buffer.lock().await.collection_truncated = true;
+        }
 
         let span = tracing::Span::current();
         span.record(
