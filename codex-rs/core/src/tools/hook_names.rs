@@ -14,6 +14,7 @@
 pub(crate) struct HookToolName {
     name: String,
     matcher_aliases: Vec<String>,
+    native_spawn: bool,
 }
 
 impl HookToolName {
@@ -22,6 +23,7 @@ impl HookToolName {
         Self {
             name: name.into(),
             matcher_aliases: Vec::new(),
+            native_spawn: false,
         }
     }
 
@@ -35,6 +37,7 @@ impl HookToolName {
         Self {
             name: "apply_patch".to_string(),
             matcher_aliases: vec!["Write".to_string(), "Edit".to_string()],
+            native_spawn: false,
         }
     }
 
@@ -47,6 +50,7 @@ impl HookToolName {
         Self {
             name: "spawn_agent".to_string(),
             matcher_aliases: vec!["Agent".to_string()],
+            native_spawn: false,
         }
     }
 
@@ -56,7 +60,12 @@ impl HookToolName {
             self.matcher_aliases
                 .extend(["spawn_agent".to_string(), "Agent".to_string()]);
         }
+        self.native_spawn = true;
         self
+    }
+
+    pub(crate) fn is_native_spawn(&self) -> bool {
+        self.native_spawn
     }
 
     /// Returns the hook identity historically used for shell-like tools.

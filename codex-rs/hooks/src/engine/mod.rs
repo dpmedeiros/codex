@@ -157,6 +157,7 @@ pub(crate) enum ConfiguredHandlerKind {
         command: String,
         env: HashMap<String, String>,
         r#async: bool,
+        input_version: Option<u8>,
     },
     McpTool {
         expected_app_connector_id: Option<&'static str>,
@@ -181,6 +182,16 @@ pub(crate) struct HandlerRunResult {
 }
 
 impl ConfiguredHandler {
+    pub(crate) fn uses_versioned_input(&self) -> bool {
+        matches!(
+            self.kind,
+            ConfiguredHandlerKind::Command {
+                input_version: Some(2),
+                ..
+            }
+        )
+    }
+
     fn event_input<'a>(
         &self,
         input: &'a Value,
@@ -533,7 +544,15 @@ impl ClaudeHooksEngine {
     }
 
     pub(crate) fn preview_pre_tool_use(&self, request: &PreToolUseRequest) -> Vec<HookRunSummary> {
-        crate::events::pre_tool_use::preview(&self.handlers, request)
+        self.preview_pre_tool_use_phase(request, crate::PreToolUsePhase::Ordinary)
+    }
+
+    pub(crate) fn preview_pre_tool_use_phase(
+        &self,
+        request: &PreToolUseRequest,
+        phase: crate::PreToolUsePhase<'_>,
+    ) -> Vec<HookRunSummary> {
+        crate::events::pre_tool_use::preview(&self.handlers, request, phase)
     }
 
     pub(crate) fn preview_permission_request(
@@ -573,7 +592,16 @@ impl ClaudeHooksEngine {
     }
 
     pub(crate) async fn run_pre_tool_use(&self, request: PreToolUseRequest) -> PreToolUseOutcome {
-        crate::events::pre_tool_use::run(self, request).await
+        self.run_pre_tool_use_phase(request, crate::PreToolUsePhase::Ordinary)
+            .await
+    }
+
+    pub(crate) async fn run_pre_tool_use_phase(
+        &self,
+        request: PreToolUseRequest,
+        phase: crate::PreToolUsePhase<'_>,
+    ) -> PreToolUseOutcome {
+        crate::events::pre_tool_use::run(self, request, phase).await
     }
 
     pub(crate) async fn run_permission_request(

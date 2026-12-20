@@ -730,8 +730,24 @@ fn append_matcher_groups(
                     status_message,
                     on_failure,
                     include_workspace_roots,
+                    input_version,
                     additional_context_limit,
                 } => {
+                    if let Some(version) = input_version
+                        && version != 1
+                        && (version != 2 || event_name != HookEventName::PreToolUse || r#async)
+                    {
+                        source.record_load_failure(
+                            format!(
+                                "unsupported inputVersion {version} for {} in {}",
+                                hook_event_name_label(event_name),
+                                source.path.display(),
+                            ),
+                            warnings,
+                        );
+                        continue;
+                    }
+                    let input_version = input_version.filter(|version| *version != 1);
                     let command = if cfg!(windows) {
                         command_windows.unwrap_or(command)
                     } else {
@@ -773,6 +789,7 @@ fn append_matcher_groups(
                         status_message: status_message.clone(),
                         on_failure,
                         include_workspace_roots,
+                        input_version,
                         additional_context_limit: additional_context_limit
                             .filter(|limit| *limit != DEFAULT_HOOK_OUTPUT_TOKEN_LIMIT),
                     };
@@ -785,6 +802,7 @@ fn append_matcher_groups(
                             command,
                             env: source.env.clone(),
                             r#async: runs_async,
+                            input_version,
                         },
                         timeout_sec,
                         status_message,
@@ -995,13 +1013,22 @@ fn append_matcher_groups(
                 current_hash,
                 trust_status,
             });
+            let explicitly_trusted = matches!(
+                trust_status,
+                HookTrustStatus::Managed | HookTrustStatus::Trusted
+            );
+            let versioned = matches!(
+                kind,
+                ConfiguredHandlerKind::Command {
+                    input_version: Some(2),
+                    ..
+                }
+            );
             if enabled
-                && (source.bypass_hook_trust
-                    || (source.plugin_content_hash.is_none() && plugin_trust.is_some())
-                    || matches!(
-                        trust_status,
-                        HookTrustStatus::Managed | HookTrustStatus::Trusted
-                    ))
+                && (explicitly_trusted
+                    || !versioned
+                        && (source.bypass_hook_trust
+                            || (source.plugin_content_hash.is_none() && plugin_trust.is_some())))
             {
                 handlers.push(ConfiguredHandler {
                     builtin,
@@ -1010,7 +1037,11 @@ fn append_matcher_groups(
                     matcher: compiled_matcher.clone(),
                     timeout_sec,
                     status_message,
-                    on_failure: on_failure.unwrap_or_default(),
+                    on_failure: if versioned {
+                        HookFailurePolicy::Block
+                    } else {
+                        on_failure.unwrap_or_default()
+                    },
                     include_workspace_roots: match config {
                         HookHandlerConfig::Command {
                             include_workspace_roots,
@@ -1318,6 +1349,7 @@ mod tests {
                 on_failure: None,
                 include_workspace_roots: false,
                 additional_context_limit: None,
+                input_version: None,
             }],
         }
     }
@@ -1336,6 +1368,7 @@ mod tests {
                 on_failure: None,
                 include_workspace_roots: false,
                 additional_context_limit: Some(additional_context_limit),
+                input_version: None,
             }],
         }
     }
@@ -1767,6 +1800,7 @@ mod tests {
                     command: "echo hello".to_string(),
                     r#async: false,
                     env: std::collections::HashMap::new(),
+                    input_version: None,
                 },
             }]
         );
@@ -1810,6 +1844,7 @@ mod tests {
                     command: "echo hello".to_string(),
                     r#async: false,
                     env: std::collections::HashMap::new(),
+                    input_version: None,
                 },
             }]
         );
@@ -1843,6 +1878,7 @@ mod tests {
                         on_failure: None,
                         include_workspace_roots: false,
                         additional_context_limit: None,
+                        input_version: None,
                     },
                     HookHandlerConfig::Command {
                         command: "echo clamped".to_string(),
@@ -1853,6 +1889,7 @@ mod tests {
                         on_failure: None,
                         include_workspace_roots: false,
                         additional_context_limit: None,
+                        input_version: None,
                     },
                 ],
             }],
@@ -1937,6 +1974,7 @@ mod tests {
                     on_failure: None,
                     include_workspace_roots: false,
                     additional_context_limit: None,
+                    input_version: None,
                 }],
             }],
         );
@@ -2130,6 +2168,7 @@ mod tests {
                         on_failure: None,
                         include_workspace_roots: false,
                         additional_context_limit: None,
+                        input_version: None,
                     }],
                 }],
                 ..Default::default()
@@ -2163,6 +2202,7 @@ mod tests {
                     on_failure: None,
                     include_workspace_roots: false,
                     additional_context_limit: None,
+                    input_version: None,
                 }],
             }],
         );
@@ -2180,6 +2220,7 @@ mod tests {
                 .to_string(),
                 env: std::collections::HashMap::new(),
                 r#async: false,
+                input_version: None,
             }
         );
     }
