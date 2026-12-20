@@ -2879,6 +2879,12 @@
               "description": "Include `workspace_roots` in PreToolUse, PostToolUse, Stop and SubagentStop input. Defaults to the legacy payload. Opted-in handlers receive an array, including `[]`. Older hosts may ignore this flag; roots-dependent hooks must check input presence.",
               "type": "boolean"
             },
+            "inputVersion": {
+              "description": "Selects the versioned command hook payload. Unset and version 1 retain legacy input.",
+              "format": "uint8",
+              "minimum": 0.0,
+              "type": "integer"
+            },
             "onFailure": {
               "allOf": [
                 {
