@@ -1354,6 +1354,9 @@
             "powershell_shell_version": {
               "type": "boolean"
             },
+            "pre_tool_use_human_approval": {
+              "type": "boolean"
+            },
             "prediction_preserve_parent_tools": {
               "type": "boolean"
             },
@@ -2806,6 +2809,31 @@
       ],
       "type": "object"
     },
+    "GuideRequirement": {
+      "additionalProperties": false,
+      "description": "References an exact guide revision for a local guide-aware hook.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "path",
+        "revision",
+        "sha256"
+      ],
+      "type": "object"
+    },
     "History": {
       "additionalProperties": false,
       "description": "Settings that govern if and what will be written to `~/.codex/history.jsonl`.",
@@ -2874,6 +2902,12 @@
             "commandWindows": {
               "default": null,
               "type": "string"
+            },
+            "guideRequirements": {
+              "items": {
+                "$ref": "#/definitions/GuideRequirement"
+              },
+              "type": "array"
             },
             "includeWorkspaceRoots": {
               "description": "Include `workspace_roots` in PreToolUse, PostToolUse, Stop and SubagentStop input. Defaults to the legacy payload. Opted-in handlers receive an array, including `[]`. Older hosts may ignore this flag; roots-dependent hooks must check input presence.",
@@ -9194,6 +9228,9 @@
           "type": "boolean"
         },
         "powershell_shell_version": {
+          "type": "boolean"
+        },
+        "pre_tool_use_human_approval": {
           "type": "boolean"
         },
         "prediction_preserve_parent_tools": {
