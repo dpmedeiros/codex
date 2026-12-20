@@ -3041,6 +3041,13 @@
           },
           "type": "array"
         },
+        "PostSkillUse": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/MatcherGroup"
+          },
+          "type": "array"
+        },
         "PostToolUse": {
           "default": [],
           "items": {
@@ -3056,6 +3063,13 @@
           "type": "array"
         },
         "PreModelRequest": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/MatcherGroup"
+          },
+          "type": "array"
+        },
+        "PreSkillUse": {
           "default": [],
           "items": {
             "$ref": "#/definitions/MatcherGroup"
