@@ -574,6 +574,7 @@ async fn function_tools_expose_default_hook_payloads_and_rewrites(
             parent_tool_use_id: None,
             tool_input: serde_json::json!({ "message": "hello" }),
             tool_response: serde_json::json!("echoed"),
+            execution: None,
         })
     );
 

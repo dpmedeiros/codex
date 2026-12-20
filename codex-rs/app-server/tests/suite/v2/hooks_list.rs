@@ -69,6 +69,7 @@ fn command_hook_hash(
                 on_failure: None,
                 include_workspace_roots: false,
                 additional_context_limit,
+                input_version: None,
             }],
         },
     };

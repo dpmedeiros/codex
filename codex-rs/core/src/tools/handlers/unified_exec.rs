@@ -152,6 +152,11 @@ fn post_unified_exec_tool_use_payload(
         parent_tool_use_id: committed_tool.map(|_| invocation.call_id.to_string()),
         tool_input,
         tool_response,
+        execution: if committed_tool.is_none() {
+            result.post_tool_use_execution()
+        } else {
+            None
+        },
     })
 }
 

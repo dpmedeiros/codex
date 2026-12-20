@@ -50,6 +50,7 @@ fn hooks_file_deserializes_existing_json_shape() {
                         on_failure: None,
                         include_workspace_roots: false,
                         additional_context_limit: Some(4096),
+                        input_version: None,
                     }],
                 }],
                 ..Default::default()
@@ -189,6 +190,7 @@ additionalContextLimit = 4096
                     on_failure: None,
                     include_workspace_roots: false,
                     additional_context_limit: Some(4096),
+                    input_version: None,
                 }],
             }],
             ..Default::default()
@@ -229,6 +231,7 @@ command = "python3 /tmp/pre.py"
                         on_failure: None,
                         include_workspace_roots: false,
                         additional_context_limit: None,
+                        input_version: None,
                     }],
                 }],
                 ..Default::default()
@@ -279,6 +282,7 @@ onFailure = "block"
                         on_failure: Some(super::HookFailurePolicy::Block),
                         include_workspace_roots: false,
                         additional_context_limit: None,
+                        input_version: None,
                     }],
                 }],
                 ..Default::default()
@@ -318,6 +322,7 @@ command_windows = "powershell -File C:\\enterprise\\hooks\\pre.ps1"
                     on_failure: None,
                     include_workspace_roots: false,
                     additional_context_limit: None,
+                    input_version: None,
                 }],
             }],
             ..Default::default()
@@ -356,6 +361,7 @@ commandWindows = "powershell -File C:\\enterprise\\hooks\\pre.ps1"
                     on_failure: None,
                     include_workspace_roots: false,
                     additional_context_limit: None,
+                    input_version: None,
                 }],
             }],
             ..Default::default()
@@ -374,6 +380,7 @@ fn hook_handler_omits_unset_optional_policies() {
         on_failure: None,
         include_workspace_roots: false,
         additional_context_limit: None,
+        input_version: None,
     };
 
     let serialized = serde_json::to_value(handler).expect("hook handler should serialize");
