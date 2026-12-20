@@ -10,6 +10,7 @@ use std::time::Duration;
 use codex_analytics::CompactionTrigger;
 use codex_analytics::HookRunFact;
 use codex_analytics::build_track_events_context;
+use codex_features::Feature;
 use codex_hooks::InterruptRequest;
 use codex_hooks::PermissionRequestDecision;
 use codex_hooks::PermissionRequestOutcome;
@@ -85,6 +86,7 @@ pub(crate) struct HookRuntimeOutcome {
 
 pub(crate) enum PreToolUseHookResult {
     Continue { updated_input: Option<Value> },
+    RequireHumanApproval(String),
     Blocked(String),
 }
 
@@ -266,7 +268,16 @@ pub(crate) async fn run_pre_tool_use_hooks(
         block_reason,
         additional_contexts,
         updated_input,
-    } = hooks.run_pre_tool_use(request).await;
+        human_approval_reason,
+    } = hooks
+        .run_pre_tool_use(
+            request,
+            turn_context
+                .config
+                .features
+                .enabled(Feature::PreToolUseHumanApproval),
+        )
+        .await;
     match context_policy {
         PreToolUseContextPolicy::Publish => {
             emit_hook_completed_events(sess, turn_context, hook_events).await;
@@ -278,6 +289,23 @@ pub(crate) async fn run_pre_tool_use_hooks(
     }
 
     if !should_block {
+        if let Some(reason) = human_approval_reason {
+            if updated_input.is_some() {
+                return PreToolUseHookResult::Blocked(
+                    "PreToolUse cannot combine a human approval request with an input rewrite"
+                        .to_string(),
+                );
+            }
+            if context_policy != PreToolUseContextPolicy::Publish
+                || tool_name != &HookToolName::bash()
+                || reason.len() > 4096
+            {
+                return PreToolUseHookResult::Blocked(
+                    "PreToolUse human approval is unavailable for this tool call".to_string(),
+                );
+            }
+            return PreToolUseHookResult::RequireHumanApproval(reason);
+        }
         return PreToolUseHookResult::Continue { updated_input };
     }
 

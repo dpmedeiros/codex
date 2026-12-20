@@ -583,8 +583,12 @@ impl ClaudeHooksEngine {
         crate::events::session_start::run(self, request, turn_id).await
     }
 
-    pub(crate) async fn run_pre_tool_use(&self, request: PreToolUseRequest) -> PreToolUseOutcome {
-        crate::events::pre_tool_use::run(self, request).await
+    pub(crate) async fn run_pre_tool_use(
+        &self,
+        request: PreToolUseRequest,
+        human_approval_enabled: bool,
+    ) -> PreToolUseOutcome {
+        crate::events::pre_tool_use::run(self, request, human_approval_enabled).await
     }
 
     pub(crate) async fn run_permission_request(

@@ -1286,6 +1286,20 @@ pub(crate) async fn apply_pre_tool_use(
 
     match outcome {
         PreToolUseHookResult::Blocked(reason) => Err(PreToolUseError::Blocked(reason)),
+        PreToolUseHookResult::RequireHumanApproval(reason) => {
+            if tool.is_third_party_tool()
+                || invocation.tool_name.name != "exec_command"
+                || !invocation.tool_name.is_default_namespace()
+                || !matches!(invocation.source, ToolCallSource::Direct)
+            {
+                return Err(PreToolUseError::Blocked(
+                    "PreToolUse human approval is only available for direct native Bash calls"
+                        .to_string(),
+                ));
+            }
+            Arc::make_mut(&mut invocation.step_context).hook_human_approval_reason = Some(reason);
+            Ok(())
+        }
         PreToolUseHookResult::Continue {
             updated_input: None,
         } => Ok(()),

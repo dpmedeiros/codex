@@ -131,6 +131,8 @@ pub enum Feature {
     SleepTool,
     /// Enable Claude-style lifecycle hooks loaded from hooks.json files.
     CodexHooks,
+    /// Let synchronous PreToolUse hooks request a one-time human approval.
+    PreToolUseHumanApproval,
     /// Store CLI auth in the encrypted local secrets backend when keyring storage is selected.
     SecretAuthStorage,
     /// Allow managing multiple saved ChatGPT logins.
@@ -1847,6 +1849,13 @@ pub const FEATURES: &[FeatureSpec] = &[
         key: "hooks",
         stage: Stage::Stable,
         default_enabled: true,
+    },
+    FeatureSpec {
+        id: Feature::PreToolUseHumanApproval,
+        audience: Audience::General,
+        key: "pre_tool_use_human_approval",
+        stage: Stage::UnderDevelopment,
+        default_enabled: false,
     },
     FeatureSpec {
         id: Feature::RequestPermissionsTool,

@@ -49,6 +49,7 @@ pub struct PreToolUseOutcome {
     pub block_reason: Option<String>,
     pub additional_contexts: Vec<crate::HookContext>,
     pub updated_input: Option<Value>,
+    pub human_approval_reason: Option<String>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -57,6 +58,7 @@ struct PreToolUseHandlerData {
     block_reason: Option<String>,
     additional_contexts_for_model: Vec<AdditionalContext>,
     updated_input: Option<Value>,
+    human_approval_reason: Option<String>,
 }
 
 fn select_handlers<'a>(
@@ -87,6 +89,7 @@ pub(crate) fn preview(
 pub(crate) async fn run(
     engine: &ClaudeHooksEngine,
     request: PreToolUseRequest,
+    human_approval_enabled: bool,
 ) -> PreToolUseOutcome {
     let matched: Vec<_> = select_handlers(&engine.handlers, &request)
         .into_iter()
@@ -99,6 +102,7 @@ pub(crate) async fn run(
             block_reason: None,
             additional_contexts: Vec::new(),
             updated_input: None,
+            human_approval_reason: None,
         };
     }
 
@@ -121,7 +125,11 @@ pub(crate) async fn run(
         &input,
         request.cwd.as_path(),
         Some(request.turn_id.clone()),
-        parse_completed,
+        if human_approval_enabled {
+            parse_completed_with_human_approval
+        } else {
+            parse_completed
+        },
     )
     .await;
 
@@ -139,6 +147,16 @@ pub(crate) async fn run(
         .output_spiller()
         .maybe_spill_additional_contexts(additional_contexts)
         .await;
+    let human_approval_reason = if should_block {
+        None
+    } else {
+        let reasons = results
+            .iter()
+            .filter_map(|result| result.data.human_approval_reason.as_deref())
+            .collect::<Vec<_>>()
+            .join("\n");
+        (!reasons.is_empty()).then_some(reasons)
+    };
     let updated_input = if should_block {
         None
     } else {
@@ -156,6 +174,7 @@ pub(crate) async fn run(
         block_reason,
         additional_contexts,
         updated_input,
+        human_approval_reason,
     }
 }
 
@@ -218,12 +237,34 @@ fn parse_completed(
     run_result: HandlerRunResult,
     turn_id: Option<String>,
 ) -> dispatcher::ParsedHandler<PreToolUseHandlerData> {
+    parse_completed_with_policy(
+        handler, run_result, turn_id, /*human_approval_enabled*/ false,
+    )
+}
+
+fn parse_completed_with_human_approval(
+    handler: &ConfiguredHandler,
+    run_result: HandlerRunResult,
+    turn_id: Option<String>,
+) -> dispatcher::ParsedHandler<PreToolUseHandlerData> {
+    parse_completed_with_policy(
+        handler, run_result, turn_id, /*human_approval_enabled*/ true,
+    )
+}
+
+fn parse_completed_with_policy(
+    handler: &ConfiguredHandler,
+    run_result: HandlerRunResult,
+    turn_id: Option<String>,
+    human_approval_enabled: bool,
+) -> dispatcher::ParsedHandler<PreToolUseHandlerData> {
     let mut entries = Vec::new();
     let mut status = HookRunStatus::Completed;
     let mut should_block = false;
     let mut block_reason = None;
     let mut additional_contexts_for_model = Vec::new();
     let mut updated_input = None;
+    let mut human_approval_reason = None;
 
     match run_result.error.as_deref() {
         Some(error) => {
@@ -237,7 +278,9 @@ fn parse_completed(
             Some(0) => {
                 let trimmed_stdout = run_result.stdout.trim();
                 if trimmed_stdout.is_empty() {
-                } else if let Some(parsed) = output_parser::parse_pre_tool_use(&run_result.stdout) {
+                } else if let Some(parsed) =
+                    output_parser::parse_pre_tool_use(&run_result.stdout, human_approval_enabled)
+                {
                     if let Some(system_message) = parsed.universal.system_message {
                         entries.push(HookOutputEntry {
                             kind: HookOutputEntryKind::Warning,
@@ -258,6 +301,11 @@ fn parse_completed(
                     if handler.can_apply_control_effects() {
                         if let Some(invalid_reason) = parsed.invalid_reason {
                             status = HookRunStatus::Failed;
+                            if parsed.asks_for_human_approval {
+                                should_block = true;
+                                block_reason =
+                                    Some("Invalid PreToolUse human approval request".to_string());
+                            }
                             entries.push(HookOutputEntry {
                                 kind: HookOutputEntryKind::Error,
                                 text: invalid_reason,
@@ -272,6 +320,7 @@ fn parse_completed(
                             });
                         } else {
                             updated_input = parsed.updated_input;
+                            human_approval_reason = parsed.human_approval_reason;
                         }
                     }
                 } else if output_parser::looks_like_json(&run_result.stdout) {
@@ -333,6 +382,7 @@ fn parse_completed(
             block_reason,
             additional_contexts_for_model,
             updated_input,
+            human_approval_reason,
         },
         completion_order: 0,
     }
@@ -346,6 +396,7 @@ fn serialization_failure_outcome(hook_events: Vec<HookCompletedEvent>) -> PreToo
         block_reason,
         additional_contexts: Vec::new(),
         updated_input: None,
+        human_approval_reason: None,
     }
 }
 
@@ -364,6 +415,7 @@ mod tests {
     use super::command_input;
     use super::latest_updated_input;
     use super::parse_completed;
+    use super::parse_completed_with_human_approval;
     use super::preview;
     use crate::engine::ConfiguredHandler;
     use crate::engine::HandlerRunResult;
@@ -430,6 +482,7 @@ mod tests {
                 block_reason: Some("do not run that".to_string()),
                 additional_contexts_for_model: Vec::new(),
                 updated_input: None,
+                human_approval_reason: None,
             }
         );
         assert_eq!(parsed.completed.run.status, HookRunStatus::Blocked);
@@ -461,6 +514,7 @@ mod tests {
                 block_reason: None,
                 additional_contexts_for_model: Vec::new(),
                 updated_input: Some(serde_json::json!({ "command": "echo rewritten" })),
+                human_approval_reason: None,
             }
         );
         assert_eq!(parsed.completed.run.status, HookRunStatus::Completed);
@@ -512,6 +566,7 @@ mod tests {
                 block_reason: None,
                 additional_contexts_for_model: Vec::new(),
                 updated_input: None,
+                human_approval_reason: None,
             }
         );
         assert_eq!(parsed.completed.run.status, HookRunStatus::Failed);
@@ -558,6 +613,7 @@ mod tests {
                 block_reason: Some("do not run that".to_string()),
                 additional_contexts_for_model: Vec::new(),
                 updated_input: None,
+                human_approval_reason: None,
             }
         );
         assert_eq!(parsed.completed.run.status, HookRunStatus::Blocked);
@@ -592,6 +648,7 @@ mod tests {
                     limit: Default::default(),
                 }],
                 updated_input: None,
+                human_approval_reason: None,
             }
         );
         assert_eq!(parsed.completed.run.status, HookRunStatus::Blocked);
@@ -611,12 +668,12 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_permission_decision_fails_open() {
-        let parsed = parse_completed(
+    fn permission_decision_ask_preserves_the_reason_for_a_human_prompt() {
+        let parsed = parse_completed_with_human_approval(
             &handler(),
             run_result(
                 Some(0),
-                r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"please confirm"}}"#,
+                r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"  please confirm  "}}"#,
                 "",
             ),
             Some("turn-1".to_string()),
@@ -629,16 +686,44 @@ mod tests {
                 block_reason: None,
                 additional_contexts_for_model: Vec::new(),
                 updated_input: None,
+                human_approval_reason: Some("please confirm".to_string()),
             }
         );
-        assert_eq!(parsed.completed.run.status, HookRunStatus::Failed);
-        assert_eq!(
-            parsed.completed.run.entries,
-            vec![HookOutputEntry {
-                kind: HookOutputEntryKind::Error,
-                text: "PreToolUse hook returned unsupported permissionDecision:ask".to_string(),
-            }]
-        );
+        assert_eq!(parsed.completed.run.status, HookRunStatus::Completed);
+        assert_eq!(parsed.completed.run.entries, vec![]);
+    }
+
+    #[test]
+    fn permission_decision_ask_with_an_invalid_reason_blocks_the_tool() {
+        let oversized = "é".repeat(513);
+        for reason in [
+            None,
+            Some("   "),
+            Some("first line\nsecond line"),
+            Some(&oversized),
+        ] {
+            let mut decision = serde_json::json!({
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "ask",
+            });
+            if let Some(reason) = reason {
+                decision["permissionDecisionReason"] = serde_json::json!(reason);
+            }
+            let stdout = serde_json::json!({ "hookSpecificOutput": decision }).to_string();
+            let parsed = parse_completed_with_human_approval(
+                &handler(),
+                run_result(Some(0), &stdout, ""),
+                Some("turn-1".to_string()),
+            );
+
+            assert!(
+                parsed.data.should_block,
+                "invalid ask must not permit the tool"
+            );
+            assert_eq!(parsed.data.human_approval_reason, None);
+            assert_eq!(parsed.data.updated_input, None);
+            assert_eq!(parsed.completed.run.status, HookRunStatus::Failed);
+        }
     }
 
     #[test]
@@ -656,6 +741,7 @@ mod tests {
                 block_reason: None,
                 additional_contexts_for_model: Vec::new(),
                 updated_input: None,
+                human_approval_reason: None,
             }
         );
         assert_eq!(parsed.completed.run.status, HookRunStatus::Failed);
@@ -692,6 +778,7 @@ mod tests {
                     limit: AdditionalContextLimit::from_config(Some(13)),
                 }],
                 updated_input: None,
+                human_approval_reason: None,
             }
         );
         assert_eq!(parsed.completed.run.status, HookRunStatus::Blocked);
@@ -725,6 +812,7 @@ mod tests {
                 block_reason: None,
                 additional_contexts_for_model: Vec::new(),
                 updated_input: None,
+                human_approval_reason: None,
             }
         );
         assert_eq!(parsed.completed.run.status, HookRunStatus::Completed);
@@ -746,6 +834,7 @@ mod tests {
                 block_reason: None,
                 additional_contexts_for_model: Vec::new(),
                 updated_input: None,
+                human_approval_reason: None,
             }
         );
         assert_eq!(parsed.completed.run.status, HookRunStatus::Failed);
@@ -773,6 +862,7 @@ mod tests {
                 block_reason: Some("blocked by policy".to_string()),
                 additional_contexts_for_model: Vec::new(),
                 updated_input: None,
+                human_approval_reason: None,
             }
         );
         assert_eq!(parsed.completed.run.status, HookRunStatus::Blocked);
