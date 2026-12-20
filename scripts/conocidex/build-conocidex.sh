@@ -19,6 +19,19 @@ require_clean_checkout() {
     [[ -z "$changes" ]] || die "Commit or remove local changes in $checkout before building."
 }
 
+record_build_stage() {
+    stage=$1
+    local checkpoint=${CONOCIDEX_BUILD_NOTIFICATION_STAGE_FILE:-} temporary=''
+    [[ -n "$checkpoint" ]] || return 0
+    if temporary=$(mktemp -- "$checkpoint.XXXXXXXX") &&
+       printf '%s\n' "$2" > "$temporary" &&
+       mv -T -- "$temporary" "$checkpoint"; then
+        return 0
+    fi
+    [[ -z "$temporary" ]] || rm -f -- "$temporary" || true
+    printf 'Conocidex could not save the build notification stage.\n' >&2
+}
+
 build_binaries() (
     cd -- "$checkout/codex-rs"
     local toolchain host_target v8_paths
@@ -104,7 +117,7 @@ if [[ ${1:-} = --checkout ]]; then
 fi
 (( $# == 1 || $# == 2 )) || usage
 
-stage=preflight
+record_build_stage preflight build-preflight
 staging=''
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -131,17 +144,17 @@ export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 STABLE_GIT_COMMIT="$revisio
 mkdir -p -- "$CARGO_TARGET_DIR" "$(dirname -- "$output")"
 staging=$(mktemp -d -- "$(dirname -- "$output")/.conocidex-build.XXXXXXXX")
 
-stage="build cache lock"
+record_build_stage "build cache lock" build-lock
 # Keep concurrent builds from replacing the artifacts while this run copies them.
 exec 8>"$CARGO_TARGET_DIR/.conocidex-build.lock"
 flock 8
 
-stage="locked dependency fetch and compilation"
+record_build_stage "locked dependency fetch and compilation" compile
 printf 'Building Conocidex revision %s.\n' "$revision"
 build_binaries > "$staging/cargo-executables"
 mapfile -t executables < "$staging/cargo-executables"
 
-stage="configuration schema check and packaging"
+record_build_stage "configuration schema check and packaging" schema
 "${executables[2]}" --out "$staging/config.schema.json"
 cmp "$checkout/codex-rs/core/config.schema.json" "$staging/config.schema.json" \
     || die "The Conocidex config schema needs regeneration."
@@ -156,14 +169,14 @@ fi
 printf '%s\n' "$revision" > "$bundle/source-revision"
 exec 8>&-
 
-stage="executable regression gate"
+record_build_stage "executable regression gate" regression
 verification=("$tooling/verify-conocidex.sh" "$checkout" "$bundle/conocidex")
 if [[ -n "$stock" ]]; then verification+=("$stock"); fi
 "${verification[@]}"
 [[ "$(git -C "$checkout" rev-parse --verify HEAD)" = "$revision" ]] || die "Checkout revision changed during the build."
 require_clean_checkout
 
-stage="verified bundle output"
+record_build_stage "verified bundle output" bundle
 # GNU mv can report success when --no-clobber skips a destination created during the build.
 mv -Tn -- "$bundle" "$output"
 [[ ! -e "$bundle" ]] || die "Output already exists at $output."

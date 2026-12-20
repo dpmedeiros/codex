@@ -216,8 +216,18 @@ STUB
 run_updater() {
     env -i HOME="$fixture/home" PATH="$fixture/bin:$PATH" REAL_GIT="$(command -v git)" FIXTURE="$fixture" \
         CONOCIDEX_STATE_DIR="$fixture/state" CONOCIDEX_REPOSITORY="$fixture/maintenance" \
-        CONOCIDEX_BIN_DIR="$fixture/install" \
+        CONOCIDEX_BIN_DIR="$fixture/install" CONOCIDEX_NOTIFY=1 INVOCATION_ID="$notify_invocation" \
         bash "$fixture/scripts/update-conocidex.sh" "$@"
+}
+
+notification_checkpoint() {
+    local expected_stage=$1 expected_revision=$2 report run_log
+    report="$fixture/state/notifications/$notify_invocation"
+    test -f "$report"
+    grep -Fxq "stage=$expected_stage" "$report"
+    grep -Fxq "revision=$expected_revision" "$report"
+    run_log=$(sed -n 's/^log=//p' "$report")
+    [[ "$run_log" = "$fixture/state/logs/"*.log && -f "$run_log" ]]
 }
 
 snapshot_fork() {
@@ -227,6 +237,7 @@ snapshot_fork() {
 make_repositories
 make_tools
 initial_refs=$(snapshot_fork)
+printf -v notify_invocation '%032x' 1
 if ! run_updater --prepare-only > "$fixture/prepared.log" 2>&1; then
     cat -- "$fixture/prepared.log" >&2
     exit 1
@@ -237,9 +248,11 @@ grep -Fxq "Prepared $(cat "$fixture/verification-called"). Build and regression 
 test "$(snapshot_fork)" = "$initial_refs"
 test ! -e "$fixture/unexpected-push"
 test "$(cat "$fixture/install/conocidex")" = "keep prior executable"
+test ! -e "$fixture/state/notifications/$notify_invocation"
 printf 'PASS: prepare rebased all five branches, reused the recorded conflict resolution and preserved Conocidex commits.\n'
 
 # A failing build gate must leave the active installation and GitHub refs alone.
+printf -v notify_invocation '%032x' 2
 touch "$fixture/fail-verifier"
 if run_updater > "$fixture/verifier-failure.log" 2>&1; then
     printf 'Unexpected publication after the verifier failed.\n' >&2
@@ -253,6 +266,8 @@ if grep -Eq '^Built and verified Conocidex |^Prepared |^Installed ' "$fixture/ve
     exit 1
 fi
 grep -Fq 'Conocidex build stopped during executable regression gate.' "$fixture/verifier-failure.log"
+notification_checkpoint build-preflight "$(cat "$fixture/verification-called")"
+test "$(cat "$fixture/state/notifications/$notify_invocation.stage")" = regression
 rm -- "$fixture/fail-verifier"
 printf 'PASS: verifier failure prevented publication and installation.\n'
 
@@ -274,11 +289,13 @@ first_ref="refs/heads/${branches[0]}"
 expected_first=$(origin_git rev-parse "$first_ref")
 old_main=$(origin_git rev-parse main)
 touch "$fixture/allow-local-push" "$fixture/race-push"
+printf -v notify_invocation '%032x' 3
 if run_updater > "$fixture/race.log" 2>&1; then
     printf 'Unexpected publication after a branch lease changed.\n' >&2
     exit 1
 fi
 grep -Fq 'stale info' "$fixture/race.log"
+notification_checkpoint publish "$(cat "$fixture/verification-called")"
 test "$(readlink -- "$fixture/install/conocidex")" = "$old_bundle/conocidex"
 test ! -e "$fixture/install/conocidex.previous"
 test "$(snapshot_fork)" = "${initial_refs/"$first_ref $expected_first"/"$first_ref $old_main"}"
@@ -286,6 +303,7 @@ origin_git update-ref "$first_ref" "$expected_first" "$old_main"
 rm -- "$fixture/race-push"
 printf 'PASS: one stale lease rejected the entire push and preserved the active installation.\n'
 
+printf -v notify_invocation '%032x' 4
 run_updater > "$fixture/publication.log" 2>&1
 grep -Fxq -- '--atomic' "$fixture/push-arguments"
 grep -Fxq -- "--force-with-lease=refs/heads/main:$old_main" "$fixture/push-arguments"
@@ -305,6 +323,7 @@ test -x "$active"
 test -x "$(dirname -- "$active")/codex-code-mode-host"
 test "$(cat "$(dirname -- "$active")/source-revision")" = "$(origin_git rev-parse conocidex)"
 grep -Fxq "Installed $fixture/install/conocidex from $(origin_git rev-parse conocidex)." "$fixture/publication.log"
+notification_checkpoint complete "$(origin_git rev-parse conocidex)"
 test "$(readlink -- "$fixture/install/conocidex.previous")" = "$old_bundle/conocidex"
 published_refs=$(snapshot_fork)
 printf 'PASS: atomic publication changed only the seven leased refs, installed the tested bundle and preserved rollback.\n'
@@ -313,11 +332,13 @@ rm -- "$fixture/build-called" "$fixture/verification-called" "$fixture/push-argu
 printf 'new upstream conflict\n' > "$fixture/author/shared.txt"
 commit "Conflicting upstream main"
 author_git push --quiet "$fixture/upstream.git" main
+printf -v notify_invocation '%032x' 5
 if run_updater > "$fixture/conflict.log" 2>&1; then
     printf 'Unexpected success on a new upstream conflict.\n' >&2
     exit 1
 fi
 grep -Fq 'Rebase stopped on downstream/01-execution-outcomes' "$fixture/conflict.log"
+notification_checkpoint rebase "$(origin_git rev-parse conocidex)"
 test "$(readlink -- "$fixture/install/conocidex")" = "$active"
 test "$(snapshot_fork)" = "$published_refs"
 test ! -e "$fixture/build-called"

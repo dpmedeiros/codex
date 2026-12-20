@@ -26,6 +26,10 @@ branches=(
 )
 active="$install_dir/conocidex"
 previous="$install_dir/conocidex.previous"
+notice=''
+notice_revision=''
+notice_revision_kind=''
+log=''
 
 die() { printf 'Conocidex updater: %s\n' "$*" >&2; exit 1; }
 repo_git() { git -C "$repo" "$@"; }
@@ -35,18 +39,41 @@ checkout_git() {
         -c rerere.enabled=true -c rerere.autoupdate=true "$@"
 }
 
+record_stage() {
+    [[ -n "$notice" ]] || return 0
+    local temporary=''
+    if temporary=$(mktemp -- "$notice.XXXXXXXX") &&
+       printf 'stage=%s\ndetail=%s\nrevision=%s\nrevision_kind=%s\nlog=%s\n' \
+           "$1" "${2:-}" "$notice_revision" "$notice_revision_kind" "$log" > "$temporary" &&
+       mv -T -- "$temporary" "$notice"; then
+        return 0
+    fi
+    [[ -z "$temporary" ]] || rm -f -- "$temporary" || true
+    printf 'Conocidex could not save the notification stage.\n' >&2
+}
+
 [[ "$state" = /* && "$repo" = /* && "$install_dir" = /* ]] \
     || die "State, repository and installation paths must be absolute."
 mkdir -p -- "$state/tmp" "$state/logs"
+if [[ "$mode" = publish && ${CONOCIDEX_NOTIFY:-} = 1 && ${INVOCATION_ID:-} =~ ^[0-9a-f]{32}$ ]] &&
+   mkdir -p -- "$state/notifications"; then
+    notice="$state/notifications/$INVOCATION_ID"
+fi
+record_stage preflight
 exec 9>"$state/update.lock"
 flock -n 9 || die "Another Conocidex update is running."
 # Keep recent run logs and leave other state files alone.
 find "$state/logs" -regextype posix-extended -maxdepth 1 -type f \
-    -regex '.*/[0-9]{8}T[0-9]{6}Z-[0-9]+\.log' -mtime +45 -delete
+    -regex '.*/([0-9]{8}T[0-9]{6}Z-[0-9]+|notification-[0-9a-f]{32})\.log' -mtime +45 -delete
+if [[ -n "$notice" ]]; then
+    find "$state/notifications" -regextype posix-extended -maxdepth 1 -type f \
+        -regex '.*/[0-9a-f]{32}(\.(stage|pending))?(\.[a-zA-Z0-9]{8})?' -mtime +45 -delete || true
+fi
 run=$(date -u +%Y%m%dT%H%M%SZ)-$$
 log="$state/logs/$run.log"
 exec > >(tee -a "$log") 2>&1
 printf 'Mode %s. Log %s\n' "$mode" "$log"
+record_stage preflight
 scratch=$(mktemp -d -- "$state/tmp/run.XXXXXXXX")
 checkout="$state/build-checkout"
 checkout_created=0
@@ -133,11 +160,16 @@ origin_refs=(
 for branch in "${branches[@]}"; do
     origin_refs+=("+refs/heads/$branch:refs/remotes/origin/$branch")
 done
+record_stage fetch origin
 repo_git fetch --no-tags origin "${origin_refs[@]}"
+old_integration=$(repo_git rev-parse refs/remotes/origin/conocidex)
+notice_revision="$old_integration"
+notice_revision_kind=published
+record_stage fetch upstream/main
 repo_git fetch --no-tags upstream '+refs/heads/main:refs/remotes/upstream/main'
+record_stage git-validation
 old_main=$(repo_git rev-parse refs/remotes/origin/main)
 new_main=$(repo_git rev-parse refs/remotes/upstream/main)
-old_integration=$(repo_git rev-parse refs/remotes/origin/conocidex)
 printf 'Fork main %s. Upstream snapshot %s. Current Conocidex %s.\n' "$old_main" "$new_main" "$old_integration"
 repo_git merge-base --is-ancestor "$old_main" "$new_main" \
     || die "Fork main diverged from upstream. Resolve it before a scheduled update."
@@ -237,6 +269,7 @@ replay_conocidex_commit() {
 rebuild=0
 if [[ "$integration_base" != "$new_main" ]]; then rebuild=1; fi
 for branch in "${branches[@]}"; do
+    record_stage rebase "$branch"
     old=${old_heads[$branch]}
     base=$(repo_git merge-base --all "$old_main" "$old")
     [[ "$base" =~ ^[0-9a-f]{40}$ ]] || die "Ambiguous fork base for $branch."
@@ -257,11 +290,13 @@ for branch in "${branches[@]}"; do
     printf '%s %s -> %s\n' "$branch" "$old" "${new_heads[$branch]}"
 done
 
+record_stage integration
 if (( rebuild )); then
     checkout_git switch --detach "$new_main"
     for revision in "${revisions[@]}"; do
         if [[ -n ${merge_branches[$revision]+present} ]]; then
             branch=${merge_branches[$revision]}
+            record_stage integration "$branch"
             printf 'Integrating %s at %s into %s.\n' "$branch" "${new_heads[$branch]}" "$(checkout_git rev-parse HEAD)"
             if ! checkout_git merge --no-ff --no-commit "${new_heads[$branch]}"; then
                 [[ -z $(checkout_git ls-files -u) ]] || die "Integration conflict on $branch."
@@ -271,6 +306,7 @@ if (( rebuild )); then
             checkout_git diff --cached --check
             checkout_git commit -m "Integrate $branch into Conocidex"
         else
+            record_stage integration "$revision"
             printf 'Replaying Conocidex commit %s onto %s.\n' "$revision" "$(checkout_git rev-parse HEAD)"
             replay_conocidex_commit "$revision" || die "Could not replay Conocidex-only commit $revision."
         fi
@@ -279,6 +315,9 @@ else
     checkout_git switch --detach "$old_integration"
 fi
 candidate=$(checkout_git rev-parse HEAD)
+notice_revision="$candidate"
+notice_revision_kind=candidate
+record_stage integration
 checkout_git merge-base --is-ancestor "$new_main" "$candidate"
 for branch in "${branches[@]}"; do
     checkout_git merge-base --is-ancestor "${new_heads[$branch]}" "$candidate" \
@@ -286,7 +325,9 @@ for branch in "${branches[@]}"; do
 done
 checkout_git diff --check "$new_main".."$candidate"
 
-CONOCIDEX_CARGO_TARGET_DIR="${CONOCIDEX_CARGO_TARGET_DIR:-"$state/cargo-target"}" \
+record_stage build-preflight
+CONOCIDEX_BUILD_NOTIFICATION_STAGE_FILE="${notice:+$notice.stage}" \
+    CONOCIDEX_CARGO_TARGET_DIR="${CONOCIDEX_CARGO_TARGET_DIR:-"$state/cargo-target"}" \
     CONOCIDEX_V8_CACHE_DIR="${CONOCIDEX_V8_CACHE_DIR:-"$state/rusty-v8"}" \
     CONOCIDEX_PLUGIN_CACHE="${CONOCIDEX_PLUGIN_CACHE:-"$HOME/.codex/plugins/cache"}" \
     "$tooling/build-conocidex.sh" --checkout "$checkout" "$scratch/bundle"
@@ -296,6 +337,7 @@ if [[ "$mode" = prepare ]]; then
     exit 0
 fi
 
+record_stage install-preflight
 mkdir -p -- "$install_dir"
 active_bundle=$(installed_bundle "$active")
 previous_bundle=$(installed_bundle "$previous")
@@ -313,10 +355,13 @@ for branch in "${branches[@]}"; do
     leases+=("--force-with-lease=refs/heads/$branch:${old_heads[$branch]}")
     refspecs+=("${new_heads[$branch]}:refs/heads/$branch")
 done
+record_stage publish
 repo_git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
     push --atomic --porcelain --no-follow-tags --recurse-submodules=no \
     "${leases[@]}" origin "${refspecs[@]}"
 published=1
+notice_revision_kind=published
+record_stage install
 current_active_bundle=$(installed_bundle "$active")
 current_previous_bundle=$(installed_bundle "$previous")
 [[ "$current_active_bundle" = "$active_bundle" && "$current_previous_bundle" = "$previous_bundle" ]] \
@@ -338,3 +383,4 @@ if [[ -n "$active_bundle" && -n "$previous_bundle" && "$previous_bundle" != "$ac
     remove_bundle "$previous_bundle" || printf 'Kept older release with unexpected files at %s.\n' "$previous_bundle"
 fi
 printf 'Installed %s from %s.\n' "$active" "$candidate"
+record_stage complete

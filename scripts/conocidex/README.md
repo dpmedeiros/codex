@@ -22,7 +22,9 @@ The standalone build stores its Cargo target and V8 assets under `${XDG_CACHE_HO
 
 ## Check a scheduled run
 
-The timer runs Tuesdays and Fridays at 8 a.m. Pacific, with catch-up enabled for runs the user manager missed. The installed units log to systemd and the updater writes a dated log under `~/.local/state/conocidex/logs/`. Check those logs directly. The unit does not send desktop or email notifications.
+The timer runs Tuesdays and Fridays at 8 a.m. Pacific, with catch-up enabled for runs the user manager missed. Each completed service run sends a desktop notification with its revision and an **Open build log** link. A failure includes the stage and a recovery step. If the updater stops before selecting a candidate, the notice identifies the starting published revision when available. Early failures without a dated build log link to the journal captured for that invocation.
+
+If no desktop notification service is available, the notice stays queued until the next graphical login. To retry delivery after the desktop starts, run `systemctl --user start conocidex-notifications.service`. The updater writes dated logs under `~/.local/state/conocidex/logs/`. Check the user journal if the desktop notice is missing.
 
 ```bash
 systemctl --user list-timers conocidex-update.timer --all
@@ -121,7 +123,7 @@ Confirm the active `source-revision` before using the executable again. Leave th
 
 ## Set up scheduled updates on another workstation
 
-The updater expects a dedicated full clone of this fork and GitHub authentication with permission to push its branch updates. Keep your ordinary development checkout separate. Use Git 2.45 or newer for the updater's cherry-pick options and a user systemd manager for scheduling.
+The updater expects a dedicated full clone of this fork and GitHub authentication with permission to push its branch updates. Keep your ordinary development checkout separate. Use Git 2.45 or newer for the updater's cherry-pick options and a user systemd manager for scheduling. Desktop delivery uses `notify-send` from libnotify and `gdbus` for the graphical-session retry.
 
 ```bash
 state="$HOME/.local/state/conocidex"
@@ -132,7 +134,9 @@ git clone https://github.com/dpmedeiros/codex.git "$state/repo"
 git -C "$state/repo" remote add upstream https://github.com/openai/codex.git
 cp -a scripts/conocidex/. "$tools/"
 install -m 0644 scripts/conocidex/conocidex-update.{service,timer} "$units/"
+install -m 0644 scripts/conocidex/conocidex-notifications.service "$units/"
 systemctl --user daemon-reload
+systemctl --user enable --now conocidex-notifications.service
 ```
 
 Set any overrides in `~/.config/conocidex/maintenance.env` before running the service. Use absolute paths for `CARGO_HOME`, `RUSTUP_HOME`, `CONOCIDEX_CARGO_TARGET_DIR`, `CONOCIDEX_V8_CACHE_DIR`, `CONOCIDEX_STOCK_BINARY`, and `CONOCIDEX_PLUGIN_CACHE`. The stock binary is optional. Install the pinned smoke-test plugins in the chosen cache before enabling the service. The dedicated clone has its own `rerere` cache. Copy previously reviewed conflict resolutions from a trusted maintenance checkout if available.
@@ -144,6 +148,7 @@ Run `--prepare-only` before enabling the timer with `systemctl --user enable --n
 ```bash
 scripts/conocidex/test-build-conocidex.sh
 scripts/conocidex/test-update-prepare.sh
+python3 scripts/conocidex/test-notify-conocidex.py
 python3 scripts/conocidex/test-rusty-v8-resolver.py
 ```
 
