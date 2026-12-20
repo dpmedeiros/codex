@@ -939,7 +939,23 @@ fn append_matcher_groups(
                 || declaration_hash.clone(),
                 |hash| format!("{declaration_hash}/{hash}"),
             );
-            let enabled = hook_enabled(source.is_managed, builtin, state);
+            let versioned = matches!(
+                kind,
+                ConfiguredHandlerKind::Command {
+                    input_version: Some(2),
+                    ..
+                }
+            );
+            let disabled_by_trust_bypass =
+                versioned && source.bypass_hook_trust && source.plugin_id.is_some();
+            let enabled =
+                hook_enabled(source.is_managed, builtin, state) && !disabled_by_trust_bypass;
+            if disabled_by_trust_bypass {
+                warnings.push(format!(
+                    "version-2 plugin dispatch hooks are unavailable when bypassing hook trust: {}",
+                    source.path.display()
+                ));
+            }
             let trusted_hash = hook_trusted_hash(source.is_managed, state);
             let plugin_trust = if !builtin
                 && (!source.bypass_hook_trust || source.plugin_content_hash.is_some())
@@ -1017,13 +1033,6 @@ fn append_matcher_groups(
             let explicitly_trusted = matches!(
                 trust_status,
                 HookTrustStatus::Managed | HookTrustStatus::Trusted
-            );
-            let versioned = matches!(
-                kind,
-                ConfiguredHandlerKind::Command {
-                    input_version: Some(2),
-                    ..
-                }
             );
             if enabled
                 && (explicitly_trusted
