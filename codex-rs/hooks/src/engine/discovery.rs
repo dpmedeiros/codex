@@ -747,8 +747,9 @@ fn append_matcher_groups(
                     status_message,
                     on_failure,
                     include_workspace_roots,
-                    input_version,
                     additional_context_limit,
+                    input_version,
+                    guide_requirements,
                 } => {
                     if let Some(version) = input_version
                         && version != 1
@@ -760,6 +761,22 @@ fn append_matcher_groups(
                             format!(
                                 "unsupported inputVersion {version} for {} in {}",
                                 hook_event_name_label(event_name),
+                                source.path.display(),
+                            ),
+                            warnings,
+                        );
+                        continue;
+                    }
+                    if !guide_requirements.is_empty()
+                        && (input_version != Some(2)
+                            || event_name != HookEventName::PreToolUse
+                            || source.source != HookSource::User
+                            || r#async
+                            || !crate::guide_delivery::valid_requirements(&guide_requirements))
+                    {
+                        source.record_load_failure(
+                            format!(
+                                "guideRequirements require a valid v2 synchronous user PreToolUse hook in {}",
                                 source.path.display(),
                             ),
                             warnings,
@@ -809,6 +826,7 @@ fn append_matcher_groups(
                         on_failure,
                         include_workspace_roots,
                         input_version,
+                        guide_requirements: guide_requirements.clone(),
                         additional_context_limit: additional_context_limit
                             .filter(|limit| *limit != DEFAULT_HOOK_OUTPUT_TOKEN_LIMIT),
                     };
@@ -822,6 +840,7 @@ fn append_matcher_groups(
                             env: source.env.clone(),
                             r#async: runs_async,
                             input_version,
+                            guide_requirements,
                         },
                         timeout_sec,
                         status_message,
@@ -920,7 +939,7 @@ fn append_matcher_groups(
 
             let NormalizedHandler {
                 config,
-                kind,
+                mut kind,
                 timeout_sec,
                 status_message,
                 additional_context_limit,
@@ -957,15 +976,16 @@ fn append_matcher_groups(
                 || declaration_hash.clone(),
                 |hash| format!("{declaration_hash}/{hash}"),
             );
-            let versioned = matches!(
-                kind,
-                ConfiguredHandlerKind::Command {
-                    input_version: Some(2),
-                    ..
-                }
-            );
-            let disabled_by_trust_bypass =
-                versioned && source.bypass_hook_trust && source.plugin_id.is_some();
+            let disabled_by_trust_bypass = event_name == HookEventName::PreToolUse
+                && source.bypass_hook_trust
+                && source.plugin_id.is_some()
+                && matches!(
+                    kind,
+                    ConfiguredHandlerKind::Command {
+                        input_version: Some(2),
+                        ..
+                    }
+                );
             let enabled =
                 hook_enabled(source.is_managed, builtin, state) && !disabled_by_trust_bypass;
             if disabled_by_trust_bypass {
@@ -1014,6 +1034,19 @@ fn append_matcher_groups(
             } else {
                 hook_trust_status(source.is_managed, builtin, &current_hash, trusted_hash)
             };
+            // Bypassing hook trust allows execution with the ordinary payload.
+            // Guide evidence requires explicit trust in this declaration.
+            if trust_status != HookTrustStatus::Trusted
+                && let ConfiguredHandlerKind::Command {
+                    input_version,
+                    guide_requirements,
+                    ..
+                } = &mut kind
+                && !guide_requirements.is_empty()
+            {
+                *input_version = None;
+                guide_requirements.clear();
+            }
             let handler = match &kind {
                 ConfiguredHandlerKind::Command {
                     command, r#async, ..
@@ -1378,6 +1411,7 @@ mod tests {
                 include_workspace_roots: false,
                 additional_context_limit: None,
                 input_version: None,
+                guide_requirements: Vec::new(),
             }],
         }
     }
@@ -1397,6 +1431,7 @@ mod tests {
                 include_workspace_roots: false,
                 additional_context_limit: Some(additional_context_limit),
                 input_version: None,
+                guide_requirements: Vec::new(),
             }],
         }
     }
@@ -1829,6 +1864,7 @@ mod tests {
                     r#async: false,
                     env: std::collections::HashMap::new(),
                     input_version: None,
+                    guide_requirements: Vec::new(),
                 },
             }]
         );
@@ -1873,6 +1909,7 @@ mod tests {
                     r#async: false,
                     env: std::collections::HashMap::new(),
                     input_version: None,
+                    guide_requirements: Vec::new(),
                 },
             }]
         );
@@ -1907,6 +1944,7 @@ mod tests {
                         include_workspace_roots: false,
                         additional_context_limit: None,
                         input_version: None,
+                        guide_requirements: Vec::new(),
                     },
                     HookHandlerConfig::Command {
                         command: "echo clamped".to_string(),
@@ -1918,6 +1956,7 @@ mod tests {
                         include_workspace_roots: false,
                         additional_context_limit: None,
                         input_version: None,
+                        guide_requirements: Vec::new(),
                     },
                 ],
             }],
@@ -2003,6 +2042,7 @@ mod tests {
                     include_workspace_roots: false,
                     additional_context_limit: None,
                     input_version: None,
+                    guide_requirements: Vec::new(),
                 }],
             }],
         );
@@ -2197,6 +2237,7 @@ mod tests {
                         include_workspace_roots: false,
                         additional_context_limit: None,
                         input_version: None,
+                        guide_requirements: Vec::new(),
                     }],
                 }],
                 ..Default::default()
@@ -2231,6 +2272,7 @@ mod tests {
                     include_workspace_roots: false,
                     additional_context_limit: None,
                     input_version: None,
+                    guide_requirements: Vec::new(),
                 }],
             }],
         );
@@ -2249,6 +2291,7 @@ mod tests {
                 env: std::collections::HashMap::new(),
                 r#async: false,
                 input_version: None,
+                guide_requirements: Vec::new(),
             }
         );
     }

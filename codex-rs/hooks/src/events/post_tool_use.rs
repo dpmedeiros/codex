@@ -125,6 +125,7 @@ pub(crate) async fn run(
         /*metadata*/ None,
         parse_completed,
         versioned_input.as_ref(),
+        |_, input| input,
         |_| {},
     )
     .await;
@@ -655,6 +656,7 @@ mod tests {
                 r#async,
                 env: std::collections::HashMap::new(),
                 input_version: None,
+                guide_requirements: Vec::new(),
             },
         }
     }

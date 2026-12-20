@@ -162,6 +162,16 @@ pub struct MatcherGroup {
     pub hooks: Vec<HookHandlerConfig>,
 }
 
+/// References an exact guide revision for a local guide-aware hook.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GuideRequirement {
+    pub id: String,
+    pub revision: String,
+    pub path: std::path::PathBuf,
+    pub sha256: String,
+}
+
 pub const MAX_MCP_HOOK_CONTEXT_TOKENS: usize = 10_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -198,6 +208,12 @@ pub enum HookHandlerConfig {
             skip_serializing_if = "Option::is_none"
         )]
         input_version: Option<u8>,
+        #[serde(
+            default,
+            rename = "guideRequirements",
+            skip_serializing_if = "Vec::is_empty"
+        )]
+        guide_requirements: Vec<GuideRequirement>,
         /// Approximate token threshold for spilling this hook's `additionalContext` to disk.
         /// Unset uses 2,500 tokens; `0` disables spilling for this hook. The threshold is
         /// evaluated against the original context; a spilled preview also includes recovery

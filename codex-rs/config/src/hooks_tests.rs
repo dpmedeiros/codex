@@ -51,6 +51,7 @@ fn hooks_file_deserializes_existing_json_shape() {
                         include_workspace_roots: false,
                         additional_context_limit: Some(4096),
                         input_version: None,
+                        guide_requirements: Vec::new(),
                     }],
                 }],
                 ..Default::default()
@@ -191,6 +192,7 @@ additionalContextLimit = 4096
                     include_workspace_roots: false,
                     additional_context_limit: Some(4096),
                     input_version: None,
+                    guide_requirements: Vec::new(),
                 }],
             }],
             ..Default::default()
@@ -232,6 +234,7 @@ command = "python3 /tmp/pre.py"
                         include_workspace_roots: false,
                         additional_context_limit: None,
                         input_version: None,
+                        guide_requirements: Vec::new(),
                     }],
                 }],
                 ..Default::default()
@@ -283,6 +286,7 @@ onFailure = "block"
                         include_workspace_roots: false,
                         additional_context_limit: None,
                         input_version: None,
+                        guide_requirements: Vec::new(),
                     }],
                 }],
                 ..Default::default()
@@ -323,6 +327,7 @@ command_windows = "powershell -File C:\\enterprise\\hooks\\pre.ps1"
                     include_workspace_roots: false,
                     additional_context_limit: None,
                     input_version: None,
+                    guide_requirements: Vec::new(),
                 }],
             }],
             ..Default::default()
@@ -362,6 +367,7 @@ commandWindows = "powershell -File C:\\enterprise\\hooks\\pre.ps1"
                     include_workspace_roots: false,
                     additional_context_limit: None,
                     input_version: None,
+                    guide_requirements: Vec::new(),
                 }],
             }],
             ..Default::default()
@@ -381,6 +387,7 @@ fn hook_handler_omits_unset_optional_policies() {
         include_workspace_roots: false,
         additional_context_limit: None,
         input_version: None,
+        guide_requirements: Vec::new(),
     };
 
     let serialized = serde_json::to_value(handler).expect("hook handler should serialize");

@@ -81,6 +81,7 @@ fn handler(matcher: Option<&str>) -> ConfiguredHandler {
             r#async: false,
             env: HashMap::new(),
             input_version: None,
+            guide_requirements: Vec::new(),
         },
     }
 }

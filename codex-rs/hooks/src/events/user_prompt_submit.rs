@@ -522,6 +522,7 @@ mod tests {
                 r#async,
                 env: std::collections::HashMap::new(),
                 input_version: None,
+                guide_requirements: Vec::new(),
             },
         }
     }

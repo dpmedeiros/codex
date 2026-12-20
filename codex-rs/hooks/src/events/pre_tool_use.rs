@@ -86,15 +86,19 @@ fn select_handlers<'a>(
         .filter(|handler| !request.review_only || handler.can_apply_control_effects())
         .filter(|handler| match phase {
             PreToolUsePhase::Ordinary => true,
-            PreToolUsePhase::BeforeNativeSpawn => !handler.uses_versioned_input(),
-            PreToolUsePhase::ResolvedSpawn(_) => handler.uses_versioned_input(),
+            PreToolUsePhase::BeforeNativeSpawn => !uses_dispatch_input(handler),
+            PreToolUsePhase::ResolvedSpawn(_) => uses_dispatch_input(handler),
         })
         .collect()
 }
 
+fn uses_dispatch_input(handler: &ConfiguredHandler) -> bool {
+    handler.uses_versioned_input() && handler.guide_requirements().is_empty()
+}
+
 fn versioned_input_unavailable(phase: PreToolUsePhase<'_>, matched: &[&ConfiguredHandler]) -> bool {
     matches!(phase, PreToolUsePhase::Ordinary)
-        && matched.iter().any(|handler| handler.uses_versioned_input())
+        && matched.iter().any(|handler| uses_dispatch_input(handler))
 }
 
 pub(crate) fn preview(
@@ -122,6 +126,25 @@ pub(crate) async fn run(
     request: PreToolUseRequest,
     phase: PreToolUsePhase<'_>,
     human_approval_enabled: bool,
+) -> PreToolUseOutcome {
+    run_with_guides(
+        engine,
+        request,
+        phase,
+        human_approval_enabled,
+        None,
+        &Value::Null,
+    )
+    .await
+}
+
+pub(crate) async fn run_with_guides(
+    engine: &ClaudeHooksEngine,
+    request: PreToolUseRequest,
+    phase: PreToolUsePhase<'_>,
+    human_approval_enabled: bool,
+    proof: Option<&crate::GuideInputProof>,
+    paths: &Value,
 ) -> PreToolUseOutcome {
     let matched = select_handlers(&engine.handlers, &request, phase);
     if versioned_input_unavailable(phase, &matched) {
@@ -169,31 +192,58 @@ pub(crate) async fn run(
         });
     }
 
-    let results = dispatcher::execute_handlers(
+    let uses_guides = matched
+        .iter()
+        .any(|handler| !handler.guide_requirements().is_empty());
+    let results = dispatcher::execute_handlers_with_progress(
         engine,
         matched,
         &input,
         request.cwd.as_path(),
         Some(request.turn_id.clone()),
+        /*metadata*/ None,
         if human_approval_enabled {
             parse_completed_with_human_approval
         } else {
             parse_completed
         },
+        /*versioned_input*/ None,
+        |handler, input| {
+            let requirements = handler.guide_requirements();
+            if requirements.is_empty() {
+                return input;
+            }
+            std::borrow::Cow::Owned(crate::guide_delivery::command_input(
+                input.into_owned(),
+                requirements,
+                proof,
+                paths,
+            ))
+        },
+        |_| {},
     )
     .await;
 
-    let invalid_rewrite = matches!(phase, PreToolUsePhase::ResolvedSpawn(_))
-        && results
-            .iter()
-            .any(|result| result.data.updated_input.is_some());
-    let should_block = invalid_rewrite || results.iter().any(|result| result.data.should_block);
+    let rewrote_input = results
+        .iter()
+        .any(|result| result.data.updated_input.is_some());
+    let invalid_dispatch_rewrite =
+        matches!(phase, PreToolUsePhase::ResolvedSpawn(_)) && rewrote_input;
+    let invalid_guide_rewrite = uses_guides && rewrote_input;
+    let should_block = invalid_dispatch_rewrite
+        || invalid_guide_rewrite
+        || results.iter().any(|result| result.data.should_block);
     let block_reason = results
         .iter()
         .find_map(|result| result.data.block_reason.clone())
         .or_else(|| {
-            invalid_rewrite
+            invalid_dispatch_rewrite
                 .then(|| "PreToolUse cannot rewrite a prepared native agent spawn".to_string())
+        })
+        .or_else(|| {
+            invalid_guide_rewrite.then(|| {
+                "PreToolUse guide evidence cannot be reused after a tool input rewrite".to_string()
+            })
         });
     let additional_contexts = common::flatten_additional_contexts(
         results
@@ -381,7 +431,7 @@ fn parse_completed_with_policy(
                             human_approval_reason = parsed.human_approval_reason;
                         }
                     }
-                } else if handler.uses_versioned_input()
+                } else if uses_dispatch_input(handler)
                     || output_parser::looks_like_json(&run_result.stdout)
                 {
                     status = HookRunStatus::Failed;
@@ -1018,6 +1068,7 @@ mod tests {
                 r#async,
                 env: std::collections::HashMap::new(),
                 input_version: None,
+                guide_requirements: Vec::new(),
             },
         }
     }

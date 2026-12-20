@@ -56,6 +56,7 @@ pub(crate) struct StepContext {
     pub(crate) hook_rewrote_input: bool,
     /// Bound to the invocation that owns this copy of the step.
     pub(crate) hook_human_approval_reason: Option<String>,
+    pub(crate) guide_input_proof: Option<Arc<codex_hooks::GuideInputProof>>,
     pub(crate) turn: Arc<TurnContext>,
     /// Cancels work owned by this turn, independently of steers or session shutdown.
     pub(crate) turn_cancellation: CancellationToken,

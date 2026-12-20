@@ -152,6 +152,7 @@ pub(crate) async fn execute_handlers_with_metadata<T: 'static>(
         metadata,
         parse,
         /*versioned_input*/ None,
+        |_, input| input,
         |_| {},
     )
     .await
@@ -171,6 +172,11 @@ pub(crate) async fn execute_handlers_with_progress<T: 'static>(
     + Sync
     + 'static,
     versioned_input: Option<&Value>,
+    prepare_input: impl for<'a> Fn(
+        &ConfiguredHandler,
+        std::borrow::Cow<'a, Value>,
+    ) -> std::borrow::Cow<'a, Value>
+    + Send,
     mut on_completed: impl FnMut(&HookCompletedEvent) + Send,
 ) -> Vec<ParsedHandler<T>> {
     let mut executor_handlers = Vec::new();
@@ -192,6 +198,7 @@ pub(crate) async fn execute_handlers_with_progress<T: 'static>(
             scoped_input,
             engine.command_runtime.environment_executor.as_deref(),
         );
+        let event_input = prepare_input(&handler, event_input);
         if handler.execution_mode() == HookExecutionMode::Async {
             engine.command_runtime.schedule_async_hook(
                 engine.clone(),
@@ -498,6 +505,7 @@ mod tests {
                 r#async: false,
                 env: std::collections::HashMap::new(),
                 input_version: None,
+                guide_requirements: Vec::new(),
             },
         }
     }
