@@ -673,6 +673,7 @@ fn event_label(event_name: HookEventName) -> &'static str {
     match event_name {
         HookEventName::PreToolUse => "PreToolUse",
         HookEventName::PreSkillUse => "PreSkillUse",
+        HookEventName::PostSkillUse => "PostSkillUse",
         HookEventName::PermissionRequest => "PermissionRequest",
         HookEventName::PostToolUse => "PostToolUse",
         HookEventName::PreCompact => "PreCompact",
@@ -702,6 +703,7 @@ fn event_description(event_name: HookEventName) -> &'static str {
         HookEventName::SessionEnd => "Right before a session ends",
         HookEventName::UserPromptSubmit => "When the user submits a prompt",
         HookEventName::PreSkillUse => "Before a structured host skill selection is activated",
+        HookEventName::PostSkillUse => "After a structured host skill is added to the conversation",
         HookEventName::SubagentStart => "When a subagent is created",
         HookEventName::SubagentStop => "Right before a subagent ends its turn",
         HookEventName::Stop => "Right before Codex ends its turn",

@@ -724,6 +724,9 @@ pub struct ManagedHooksRequirements {
     #[serde(rename = "PreSkillUse", default)]
     #[ts(rename = "PreSkillUse")]
     pub pre_skill_use: Vec<ConfiguredHookMatcherGroup>,
+    #[serde(rename = "PostSkillUse", default)]
+    #[ts(rename = "PostSkillUse")]
+    pub post_skill_use: Vec<ConfiguredHookMatcherGroup>,
     #[serde(rename = "PermissionRequest")]
     #[ts(rename = "PermissionRequest")]
     pub permission_request: Vec<ConfiguredHookMatcherGroup>,

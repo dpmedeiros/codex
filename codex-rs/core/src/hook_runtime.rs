@@ -16,12 +16,12 @@ use codex_hooks::PermissionRequestOutcome;
 use codex_hooks::PermissionRequestRequest;
 use codex_hooks::PostToolUseOutcome;
 use codex_hooks::PostToolUseRequest;
-use codex_hooks::PreSkillUseRequest;
 use codex_hooks::PreToolUseOutcome;
 use codex_hooks::PreToolUseRequest;
 use codex_hooks::SessionStartOutcome;
 use codex_hooks::SkillActivationCaller;
 use codex_hooks::SkillActivationIdentity;
+use codex_hooks::SkillActivationRequest;
 use codex_hooks::StartHookTarget;
 use codex_hooks::StopHookTarget;
 use codex_hooks::StopOutcome;
@@ -784,10 +784,10 @@ pub(crate) async fn check_structured_host_skill_selections(
     sess: &Arc<Session>,
     turn: &Arc<TurnContext>,
     inputs: &[UserInput],
-) -> bool {
+) -> Option<Vec<SkillActivationRequest>> {
     let hooks = sess.hooks();
-    if !hooks.has_pre_skill_use() {
-        return false;
+    if !hooks.has_skill_activation_hooks() {
+        return Some(Vec::new());
     }
 
     let selections = inputs
@@ -796,7 +796,7 @@ pub(crate) async fn check_structured_host_skill_selections(
         .cloned()
         .collect::<Vec<_>>();
     if selections.is_empty() {
-        return false;
+        return Some(Vec::new());
     }
 
     let environments = turn.initial_environments.refresh_readiness();
@@ -804,17 +804,18 @@ pub(crate) async fn check_structured_host_skill_selections(
         .resolve_env(/*target*/ None)
         .is_ok_and(|env| !env.environment().is_remote())
     {
-        return false;
+        return Some(Vec::new());
     }
     let snapshot = sess.host_skills_for_step(turn, &environments).await;
     let skills =
         collect_explicit_skill_mentions(&selections, snapshot.outcome(), &Default::default());
     let agent_type = thread_spawn_subagent_hook_context(sess, turn).map(|agent| agent.agent_type);
+    let mut accepted = Vec::new();
     for skill in skills {
         if skill.remote_plugin_id.is_some() {
             continue;
         }
-        let request = PreSkillUseRequest {
+        let request = SkillActivationRequest {
             session_id: sess.session_id().to_string(),
             turn_id: turn.sub_id.clone(),
             invocation_id: uuid::Uuid::new_v4().to_string(),
@@ -832,15 +833,40 @@ pub(crate) async fn check_structured_host_skill_selections(
             },
         };
         emit_hook_started_events(sess, turn, hooks.preview_pre_skill_use(&request)).await;
-        let outcome = hooks.run_pre_skill_use(request).await;
+        let outcome = hooks.run_pre_skill_use(&request).await;
         emit_hook_completed_events(sess, turn, outcome.hook_events).await;
         if let Some(reason) = outcome.block_reason {
             sess.send_event(turn, EventMsg::Warning(WarningEvent { message: reason }))
                 .await;
-            return true;
+            return None;
         }
+        accepted.push(request);
     }
-    false
+    Some(accepted)
+}
+
+pub(crate) async fn report_injected_host_skills(
+    sess: &Arc<Session>,
+    turn: &Arc<TurnContext>,
+    accepted: &[SkillActivationRequest],
+    recorded: &[codex_skills::SkillMetadata],
+) {
+    let hooks = sess.hooks();
+    for request in accepted {
+        if !recorded.iter().any(|skill| {
+            skill.remote_plugin_id.is_none()
+                && skill.name == request.skill.id
+                && skill.scope == request.skill.scope
+                && skill.plugin_id == request.skill.plugin
+                && skill.path_to_skills_md.inferred_native_path_string()
+                    == request.skill.source_path
+        }) {
+            continue;
+        }
+        emit_hook_started_events(sess, turn, hooks.preview_post_skill_use(request)).await;
+        let completed = hooks.run_post_skill_use(request).await;
+        emit_hook_completed_events(sess, turn, completed).await;
+    }
 }
 
 pub(crate) async fn inspect_pending_input(
@@ -1150,6 +1176,7 @@ fn hook_run_metric_tags(run: &HookRunSummary) -> [(&'static str, &'static str); 
     let hook_name = match run.event_name {
         HookEventName::PreToolUse => "PreToolUse",
         HookEventName::PreSkillUse => "PreSkillUse",
+        HookEventName::PostSkillUse => "PostSkillUse",
         HookEventName::PermissionRequest => "PermissionRequest",
         HookEventName::PostToolUse => "PostToolUse",
         HookEventName::PreCompact => "PreCompact",

@@ -380,25 +380,60 @@ impl Hooks {
         self.engine.run_post_compact(request).await
     }
 
-    pub fn has_pre_skill_use(&self) -> bool {
-        self.engine
-            .handlers
-            .iter()
-            .any(|handler| handler.event_name == HookEventName::PreSkillUse)
+    pub fn has_skill_activation_hooks(&self) -> bool {
+        self.engine.handlers.iter().any(|handler| {
+            matches!(
+                handler.event_name,
+                HookEventName::PreSkillUse | HookEventName::PostSkillUse
+            )
+        })
     }
 
     pub fn preview_pre_skill_use(
         &self,
-        request: &crate::PreSkillUseRequest,
+        request: &crate::SkillActivationRequest,
     ) -> Vec<codex_protocol::protocol::HookRunSummary> {
-        crate::events::pre_skill_use::preview(&self.engine.handlers, request)
+        crate::events::skill_use::preview(
+            &self.engine.handlers,
+            request,
+            crate::events::skill_use::SkillActivationPhase::Preflight,
+        )
     }
 
     pub async fn run_pre_skill_use(
         &self,
-        request: crate::PreSkillUseRequest,
+        request: &crate::SkillActivationRequest,
     ) -> crate::PreSkillUseOutcome {
-        crate::events::pre_skill_use::run(&self.engine, request).await
+        crate::events::skill_use::run(
+            &self.engine,
+            request,
+            crate::events::skill_use::SkillActivationPhase::Preflight,
+        )
+        .await
+    }
+
+    pub fn preview_post_skill_use(
+        &self,
+        request: &crate::SkillActivationRequest,
+    ) -> Vec<codex_protocol::protocol::HookRunSummary> {
+        crate::events::skill_use::preview(
+            &self.engine.handlers,
+            request,
+            crate::events::skill_use::SkillActivationPhase::Injected,
+        )
+    }
+
+    pub async fn run_post_skill_use(
+        &self,
+        request: &crate::SkillActivationRequest,
+    ) -> Vec<HookCompletedEvent> {
+        crate::events::skill_use::run(
+            &self.engine,
+            request,
+            crate::events::skill_use::SkillActivationPhase::Injected,
+        )
+        .await
+        .hook_events
     }
 
     pub fn preview_user_prompt_submit(

@@ -17,7 +17,7 @@ use serde::Serialize;
 
 v2_enum_from_core!(
     pub enum HookEventName from CoreHookEventName {
-        PreModelRequest, PostModelRequest, PreToolUse, PreSkillUse, PermissionRequest, PostToolUse, PreCompact, PostCompact, SessionStart, SessionEnd, UserPromptSubmit, SubagentStart, SubagentStop, Stop, Interrupt
+        PreModelRequest, PostModelRequest, PreToolUse, PreSkillUse, PostSkillUse, PermissionRequest, PostToolUse, PreCompact, PostCompact, SessionStart, SessionEnd, UserPromptSubmit, SubagentStart, SubagentStop, Stop, Interrupt
     }
 );
 

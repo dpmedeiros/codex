@@ -18,6 +18,8 @@ pub struct HookEventsToml {
     pub pre_tool_use: Vec<MatcherGroup>,
     #[serde(rename = "PreSkillUse", default)]
     pub pre_skill_use: Vec<MatcherGroup>,
+    #[serde(rename = "PostSkillUse", default)]
+    pub post_skill_use: Vec<MatcherGroup>,
     #[serde(rename = "PermissionRequest", default)]
     pub permission_request: Vec<MatcherGroup>,
     #[serde(rename = "PostToolUse", default)]
@@ -49,6 +51,7 @@ impl HookEventsToml {
             post_model_request,
             pre_tool_use,
             pre_skill_use,
+            post_skill_use,
             permission_request,
             post_tool_use,
             pre_compact,
@@ -65,6 +68,7 @@ impl HookEventsToml {
             && post_model_request.is_empty()
             && pre_tool_use.is_empty()
             && pre_skill_use.is_empty()
+            && post_skill_use.is_empty()
             && permission_request.is_empty()
             && post_tool_use.is_empty()
             && pre_compact.is_empty()
@@ -84,6 +88,7 @@ impl HookEventsToml {
             post_model_request,
             pre_tool_use,
             pre_skill_use,
+            post_skill_use,
             permission_request,
             post_tool_use,
             pre_compact,
@@ -101,6 +106,7 @@ impl HookEventsToml {
             post_model_request,
             pre_tool_use,
             pre_skill_use,
+            post_skill_use,
             permission_request,
             post_tool_use,
             pre_compact,
@@ -119,12 +125,12 @@ impl HookEventsToml {
         .sum()
     }
 
-    pub fn into_matcher_groups(mut self) -> [(HookEventName, Vec<MatcherGroup>); 15] {
+    pub fn into_matcher_groups(mut self) -> [(HookEventName, Vec<MatcherGroup>); 16] {
         self.matcher_groups_mut()
             .map(|(event, groups)| (event, std::mem::take(groups)))
     }
 
-    pub fn matcher_groups_mut(&mut self) -> [(HookEventName, &mut Vec<MatcherGroup>); 15] {
+    pub fn matcher_groups_mut(&mut self) -> [(HookEventName, &mut Vec<MatcherGroup>); 16] {
         use HookEventName as Event;
 
         [
@@ -132,6 +138,7 @@ impl HookEventsToml {
             (Event::PostModelRequest, &mut self.post_model_request),
             (Event::PreToolUse, &mut self.pre_tool_use),
             (Event::PreSkillUse, &mut self.pre_skill_use),
+            (Event::PostSkillUse, &mut self.post_skill_use),
             (Event::PermissionRequest, &mut self.permission_request),
             (Event::PostToolUse, &mut self.post_tool_use),
             (Event::PreCompact, &mut self.pre_compact),

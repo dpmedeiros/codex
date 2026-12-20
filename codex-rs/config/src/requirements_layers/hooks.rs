@@ -208,6 +208,7 @@ fn append_hook_events(existing: &mut HookEventsToml, incoming: HookEventsToml) -
         post_model_request,
         pre_tool_use,
         pre_skill_use,
+        post_skill_use,
         permission_request,
         post_tool_use,
         pre_compact,
@@ -226,6 +227,7 @@ fn append_hook_events(existing: &mut HookEventsToml, incoming: HookEventsToml) -
     changed |= append_vec(&mut existing.post_model_request, post_model_request);
     changed |= append_vec(&mut existing.pre_tool_use, pre_tool_use);
     changed |= append_vec(&mut existing.pre_skill_use, pre_skill_use);
+    changed |= append_vec(&mut existing.post_skill_use, post_skill_use);
     changed |= append_vec(&mut existing.permission_request, permission_request);
     changed |= append_vec(&mut existing.post_tool_use, post_tool_use);
     changed |= append_vec(&mut existing.pre_compact, pre_compact);
