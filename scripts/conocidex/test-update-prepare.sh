@@ -33,6 +33,7 @@ make_repositories() {
     author_git config rerere.autoupdate true
     mkdir -p -- "$fixture/author/codex-rs/core"
     printf '{"fixtureSchema": true}\n' > "$fixture/author/codex-rs/core/config.schema.json"
+    printf '[toolchain]\nchannel = "1.77.0"\n' > "$fixture/author/codex-rs/rust-toolchain.toml"
     printf 'base\n' > "$fixture/author/shared.txt"
     commit "Fixture main"
     local old_main index branch
@@ -60,11 +61,24 @@ make_repositories() {
     printf 'Conocidex local change\n' > "$fixture/author/branding.txt"
     commit "Keep a Conocidex-only change"
     author_git push --quiet --all "$fixture/origin.git"
+    local branding_commit
+    branding_commit=$(author_git rev-parse HEAD)
 
     author_git switch --quiet main
     printf 'upstream moved\n' > "$fixture/author/upstream.txt"
+    printf 'upstream branding\n' > "$fixture/author/branding.txt"
     commit "A new upstream main"
     author_git push --quiet "$fixture/upstream.git" main
+    author_git switch --quiet --detach HEAD
+    if author_git cherry-pick "$branding_commit" > "$fixture/cherry-pick-training.log" 2>&1; then
+        printf 'Expected a conflict while training the Conocidex-only change.\n' >&2
+        return 1
+    fi
+    test "$(author_git diff --name-only --diff-filter=U)" = branding.txt
+    printf 'upstream branding\nConocidex local change\n' > "$fixture/author/branding.txt"
+    author_git add -- branding.txt
+    GIT_EDITOR=true author_git cherry-pick --continue
+    author_git switch --quiet main
     git clone --quiet "$fixture/origin.git" "$fixture/maintenance"
     git -C "$fixture/maintenance" remote set-url origin https://github.com/dpmedeiros/codex.git
     git -C "$fixture/maintenance" remote add upstream https://github.com/openai/codex.git
@@ -123,13 +137,15 @@ STUB
     cat > "$fixture/bin/rustc" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
-[[ "$*" = -vV ]]
+[[ "$*" = '+1.77.0 -vV' ]]
 printf 'host: x86_64-unknown-linux-gnu\n'
 STUB
 
     cat > "$fixture/bin/cargo" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
+[[ "$1" = +1.77.0 ]]
+shift
 [[ "${RUSTY_V8_ARCHIVE##*/}" = libv8-fixture.a.gz && -f "$RUSTY_V8_ARCHIVE" ]]
 [[ "${RUSTY_V8_SRC_BINDING_PATH##*/}" = fixture-bindings.rs && -f "$RUSTY_V8_SRC_BINDING_PATH" ]]
 if [[ "$*" = 'fetch --locked --target x86_64-unknown-linux-gnu' ]]; then
@@ -147,6 +163,20 @@ set -euo pipefail
 cp -- "$FIXTURE/author/codex-rs/core/config.schema.json" "$2"
 SCHEMA
 chmod +x -- "$CARGO_TARGET_DIR/debug/codex-write-config-schema"
+python3 - "$CARGO_TARGET_DIR/debug" <<'CARGO_MESSAGES'
+import json
+from pathlib import Path
+import sys
+
+artifacts = Path(sys.argv[1])
+for target in ("codex", "codex-code-mode-host", "codex-write-config-schema"):
+    print(json.dumps({
+        "reason": "compiler-artifact",
+        "target": {"name": target, "kind": ["bin"]},
+        "executable": str(artifacts / target),
+    }))
+print(json.dumps({"reason": "build-finished", "success": True}))
+CARGO_MESSAGES
 STUB
 
     cat > "$fixture/scripts/resolve-rusty-v8.py" <<'STUB'
@@ -172,7 +202,7 @@ test -x "$2"
 test -x "$(dirname "$2")/codex-code-mode-host"
 test "$(cat "$checkout/upstream.txt")" = "upstream moved"
 test "$(cat "$checkout/shared.txt")" = "$(printf 'first\nsecond')"
-test "$(cat "$checkout/branding.txt")" = "Conocidex local change"
+test "$(cat "$checkout/branding.txt")" = "$(printf 'upstream branding\nConocidex local change')"
 test "$(git -C "$checkout" rev-list --first-parent --merges --count origin/main..HEAD)" = 5
 for number in 1 2 3 4 5; do
     test "$(cat "$checkout/feature-$number.txt")" = "feature $number"
@@ -197,7 +227,10 @@ snapshot_fork() {
 make_repositories
 make_tools
 initial_refs=$(snapshot_fork)
-run_updater --prepare-only > "$fixture/prepared.log" 2>&1
+if ! run_updater --prepare-only > "$fixture/prepared.log" 2>&1; then
+    cat -- "$fixture/prepared.log" >&2
+    exit 1
+fi
 test -f "$fixture/build-called"
 test -f "$fixture/verification-called"
 grep -Fxq "Prepared $(cat "$fixture/verification-called"). Build and regression checks passed." "$fixture/prepared.log"

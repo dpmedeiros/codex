@@ -18,6 +18,7 @@ make_checkout() {
     fi
     cp -- "$script_dir/build-conocidex.sh" "$scripts/"
     printf '{"fixtureSchema": true}\n' > "$checkout/codex-rs/core/config.schema.json"
+    printf '[toolchain]\nchannel = "1.77.0"\n' > "$checkout/codex-rs/rust-toolchain.toml"
     git init --quiet "$checkout"
     install -m 0755 -- /usr/bin/true "$fixture/stock executable"
 }
@@ -27,13 +28,19 @@ make_tools() {
     cat > "$fixture/bin/rustc" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
+selected=${RUSTUP_TOOLCHAIN:-workspace-default}
+if [[ ${1:-} = +* ]]; then selected=${1#+}; shift; fi
 [[ "$*" = -vV && "$PWD" = "$FIXTURE_CHECKOUT/codex-rs" ]]
+printf 'rustc %s\n' "$selected" >> "$FIXTURE/toolchains"
 printf 'host: x86_64-unknown-linux-gnu\n'
 STUB
 
     cat > "$fixture/bin/cargo" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
+selected=${RUSTUP_TOOLCHAIN:-workspace-default}
+if [[ ${1:-} = +* ]]; then selected=${1#+}; shift; fi
+printf 'cargo %s\n' "$selected" >> "$FIXTURE/toolchains"
 [[ "$PWD" = "$FIXTURE_CHECKOUT/codex-rs" ]]
 [[ "$STABLE_GIT_COMMIT" = "$(git rev-parse HEAD)" ]]
 [[ -f "$RUSTY_V8_ARCHIVE" && "${RUSTY_V8_ARCHIVE##*/}" = fixture.a.gz ]]
@@ -45,10 +52,14 @@ fi
 [[ "$1" = build && " $* " = *' --locked '* ]]
 printf 'build\n' >> "$FIXTURE/actions"
 [[ ! -f "$FIXTURE/fail-build" ]] || exit 5
-mkdir -p -- "$CARGO_TARGET_DIR/debug"
-install -m 0755 -- /usr/bin/true "$CARGO_TARGET_DIR/debug/codex"
-install -m 0755 -- /usr/bin/true "$CARGO_TARGET_DIR/debug/codex-code-mode-host"
-cat > "$CARGO_TARGET_DIR/debug/codex-write-config-schema" <<'SCHEMA'
+artifacts="$CARGO_TARGET_DIR/debug"
+if [[ -n "$FIXTURE_ALT_ARTIFACTS" ]]; then
+    artifacts="$CARGO_TARGET_DIR/$CARGO_BUILD_TARGET/debug"
+fi
+mkdir -p -- "$artifacts"
+install -m 0755 -- /usr/bin/true "$artifacts/codex"
+install -m 0755 -- /usr/bin/true "$artifacts/codex-code-mode-host"
+cat > "$artifacts/codex-write-config-schema" <<'SCHEMA'
 #!/usr/bin/env bash
 set -euo pipefail
 [[ "$1" = --out ]]
@@ -59,7 +70,26 @@ else
     cp -- "$FIXTURE_CHECKOUT/codex-rs/core/config.schema.json" "$2"
 fi
 SCHEMA
-chmod +x -- "$CARGO_TARGET_DIR/debug/codex-write-config-schema"
+chmod +x -- "$artifacts/codex-write-config-schema"
+python3 - "$artifacts" <<'CARGO_MESSAGES'
+import json
+from pathlib import Path
+import sys
+
+artifacts = Path(sys.argv[1])
+for package, target in (
+    ("codex-cli", "codex"),
+    ("codex-code-mode-host", "codex-code-mode-host"),
+    ("codex-config-schema", "codex-write-config-schema"),
+):
+    print(json.dumps({
+        "reason": "compiler-artifact",
+        "package_id": f"path+file:///fixture/{package}#0.0.0",
+        "target": {"name": target, "kind": ["bin"]},
+        "executable": str(artifacts / target),
+    }))
+print(json.dumps({"reason": "build-finished", "success": True}))
+CARGO_MESSAGES
 STUB
 
     cat > "$scripts/resolve-rusty-v8.py" <<'STUB'
@@ -97,6 +127,9 @@ run_build() (
         FIXTURE_CHECKOUT="$checkout" FIXTURE_OUTPUT="$output" \
         CARGO_TARGET_DIR="$fixture/target" CONOCIDEX_CARGO_TARGET_DIR="$fixture/target" \
         CONOCIDEX_V8_CACHE_DIR="$fixture/v8" \
+        FIXTURE_ALT_ARTIFACTS="${FIXTURE_ALT_ARTIFACTS:-}" \
+        RUSTUP_TOOLCHAIN="${FIXTURE_RUSTUP_TOOLCHAIN:-}" \
+        CARGO_BUILD_TARGET=x86_64-unknown-linux-gnu \
         "$checkout/scripts/conocidex/build-conocidex.sh" "$output" "$fixture/stock executable"
 )
 
@@ -121,6 +154,36 @@ check_failed_build() {
     printf 'PASS: %s failure left the output unpublished.\n' "$stage"
 }
 
+check_selected_artifacts() {
+    output="$fixture/target-specific output"
+    install -m 0755 -- /usr/bin/false "$fixture/target/debug/codex" || return 1
+    install -m 0755 -- /usr/bin/false "$fixture/target/debug/codex-code-mode-host" || return 1
+    FIXTURE_ALT_ARTIFACTS=1 run_build > "$fixture/alternate.log" 2>&1 || {
+        cat -- "$fixture/alternate.log" >&2
+        return 1
+    }
+    if ! "$output/conocidex" || ! "$output/codex-code-mode-host"; then
+        printf 'Bundle contains stale default-target executables instead of the files Cargo reported.\n' >&2
+        return 1
+    fi
+    printf 'PASS: the bundle uses the artifact paths Cargo reported for this build.\n'
+}
+
+check_workspace_toolchain() {
+    output="$fixture/pinned toolchain output"
+    : > "$fixture/toolchains"
+    FIXTURE_RUSTUP_TOOLCHAIN=non-workspace-override run_build > "$fixture/pin.log" 2>&1 || {
+        cat -- "$fixture/pin.log" >&2
+        return 1
+    }
+    if [[ $(<"$fixture/toolchains") != $'rustc 1.77.0\ncargo 1.77.0\ncargo 1.77.0' ]]; then
+        printf 'Build did not select the checkout-pinned toolchain for rustc, Cargo fetch, and Cargo build.\n' >&2
+        cat -- "$fixture/toolchains" >&2
+        return 1
+    fi
+    printf 'PASS: rustc and Cargo use the checkout pin despite the inherited override.\n'
+}
+
 make_checkout
 make_tools
 git -C "$checkout" add --all
@@ -138,3 +201,7 @@ revision=$(git -C "$checkout" rev-parse HEAD)
 test "$(<"$output/source-revision")" = "$revision"
 grep -Fxq "Built and verified Conocidex $revision at $output." "$fixture/success.log"
 printf 'PASS: a fresh checkout published only the verified executable bundle.\n'
+failed=0
+check_selected_artifacts || failed=1
+check_workspace_toolchain || failed=1
+exit "$failed"
