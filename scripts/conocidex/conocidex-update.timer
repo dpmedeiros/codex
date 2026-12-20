@@ -1,0 +1,9 @@
+[Unit]
+Description=Update Conocidex every Tuesday and Friday
+
+[Timer]
+OnCalendar=Tue,Fri *-*-* 08:00:00 America/Los_Angeles
+Persistent=true
+
+[Install]
+WantedBy=timers.target
