@@ -42,6 +42,21 @@ pub struct PreToolUseRequest {
     pub review_only: bool,
 }
 
+/// Prepared identities captured by the native local spawn path before it creates the child.
+#[derive(Debug)]
+pub struct ResolvedSpawnHookInput {
+    pub caller_agent_id: String,
+    pub dispatch_id: String,
+    pub resolved_profile: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+pub enum PreToolUsePhase<'a> {
+    Ordinary,
+    BeforeNativeSpawn,
+    ResolvedSpawn(&'a ResolvedSpawnHookInput),
+}
+
 #[derive(Debug)]
 pub struct PreToolUseOutcome {
     pub hook_events: Vec<HookCompletedEvent>,
@@ -62,18 +77,34 @@ struct PreToolUseHandlerData {
 fn select_handlers<'a>(
     handlers: &'a [ConfiguredHandler],
     request: &PreToolUseRequest,
+    phase: PreToolUsePhase<'_>,
 ) -> Vec<&'a ConfiguredHandler> {
     let matcher_inputs = common::matcher_inputs(&request.tool_name, &request.matcher_aliases);
     dispatcher::matching_handlers(handlers, HookEventName::PreToolUse, &matcher_inputs)
         .filter(|handler| !request.review_only || handler.can_apply_control_effects())
+        .filter(|handler| match phase {
+            PreToolUsePhase::Ordinary => true,
+            PreToolUsePhase::BeforeNativeSpawn => !handler.uses_versioned_input(),
+            PreToolUsePhase::ResolvedSpawn(_) => handler.uses_versioned_input(),
+        })
         .collect()
+}
+
+fn versioned_input_unavailable(phase: PreToolUsePhase<'_>, matched: &[&ConfiguredHandler]) -> bool {
+    matches!(phase, PreToolUsePhase::Ordinary)
+        && matched.iter().any(|handler| handler.uses_versioned_input())
 }
 
 pub(crate) fn preview(
     handlers: &[ConfiguredHandler],
     request: &PreToolUseRequest,
+    phase: PreToolUsePhase<'_>,
 ) -> Vec<HookRunSummary> {
-    select_handlers(handlers, request)
+    let matched = select_handlers(handlers, request, phase);
+    if versioned_input_unavailable(phase, &matched) {
+        return Vec::new();
+    }
+    matched
         .into_iter()
         .map(|handler| {
             common::hook_run_for_tool_use(
@@ -87,11 +118,20 @@ pub(crate) fn preview(
 pub(crate) async fn run(
     engine: &ClaudeHooksEngine,
     request: PreToolUseRequest,
+    phase: PreToolUsePhase<'_>,
 ) -> PreToolUseOutcome {
-    let matched: Vec<_> = select_handlers(&engine.handlers, &request)
-        .into_iter()
-        .cloned()
-        .collect();
+    let matched = select_handlers(&engine.handlers, &request, phase);
+    if versioned_input_unavailable(phase, &matched) {
+        return PreToolUseOutcome {
+            hook_events: Vec::new(),
+            should_block: true,
+            block_reason: Some(
+                "PreToolUse inputVersion 2 requires a prepared native agent spawn".to_string(),
+            ),
+            additional_contexts: Vec::new(),
+            updated_input: None,
+        };
+    }
     if matched.is_empty() {
         return PreToolUseOutcome {
             hook_events: Vec::new(),
@@ -101,8 +141,9 @@ pub(crate) async fn run(
             updated_input: None,
         };
     }
+    let matched = matched.into_iter().cloned().collect();
 
-    let input = match command_input(&request) {
+    let mut input = match command_input(&request) {
         Ok(input) => input,
         Err(error) => {
             let hook_events = common::serialization_failure_hook_events_for_tool_use(
@@ -114,6 +155,14 @@ pub(crate) async fn run(
             return serialization_failure_outcome(hook_events);
         }
     };
+    if let PreToolUsePhase::ResolvedSpawn(evidence) = phase {
+        input["tool_name"] = Value::String("spawn_agent".to_string());
+        input["caller"] = serde_json::json!({ "agent_id": evidence.caller_agent_id });
+        input["dispatch"] = serde_json::json!({
+            "id": evidence.dispatch_id,
+            "resolved_profile": evidence.resolved_profile,
+        });
+    }
 
     let results = dispatcher::execute_handlers(
         engine,
@@ -125,10 +174,18 @@ pub(crate) async fn run(
     )
     .await;
 
-    let should_block = results.iter().any(|result| result.data.should_block);
+    let invalid_rewrite = matches!(phase, PreToolUsePhase::ResolvedSpawn(_))
+        && results
+            .iter()
+            .any(|result| result.data.updated_input.is_some());
+    let should_block = invalid_rewrite || results.iter().any(|result| result.data.should_block);
     let block_reason = results
         .iter()
-        .find_map(|result| result.data.block_reason.clone());
+        .find_map(|result| result.data.block_reason.clone())
+        .or_else(|| {
+            invalid_rewrite
+                .then(|| "PreToolUse cannot rewrite a prepared native agent spawn".to_string())
+        });
     let additional_contexts = common::flatten_additional_contexts(
         results
             .iter()
@@ -274,7 +331,9 @@ fn parse_completed(
                             updated_input = parsed.updated_input;
                         }
                     }
-                } else if output_parser::looks_like_json(&run_result.stdout) {
+                } else if handler.uses_versioned_input()
+                    || output_parser::looks_like_json(&run_result.stdout)
+                {
                     status = HookRunStatus::Failed;
                     entries.push(HookOutputEntry {
                         kind: HookOutputEntryKind::Error,
@@ -361,6 +420,7 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::PreToolUseHandlerData;
+    use super::PreToolUsePhase;
     use super::command_input;
     use super::latest_updated_input;
     use super::parse_completed;
@@ -788,7 +848,7 @@ mod tests {
     #[test]
     fn preview_and_completed_run_ids_include_tool_use_id() {
         let request = request_for_tool_use("tool-call-123");
-        let runs = preview(&[handler()], &request);
+        let runs = preview(&[handler()], &request, PreToolUsePhase::Ordinary);
 
         assert_eq!(runs.len(), 1);
         assert_eq!(
@@ -812,7 +872,7 @@ mod tests {
     #[test]
     fn serialization_failure_run_ids_include_tool_use_id() {
         let request = request_for_tool_use("tool-call-123");
-        let runs = preview(&[handler()], &request);
+        let runs = preview(&[handler()], &request, PreToolUsePhase::Ordinary);
 
         let completed = common::serialization_failure_hook_events_for_tool_use(
             vec![handler()],
@@ -866,6 +926,7 @@ mod tests {
                 command: "echo hook".to_string(),
                 r#async,
                 env: std::collections::HashMap::new(),
+                input_version: None,
             },
         }
     }

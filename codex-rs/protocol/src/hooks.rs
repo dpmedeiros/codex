@@ -177,6 +177,13 @@ pub enum HookHandlerConfig {
             skip_serializing_if = "std::ops::Not::not"
         )]
         include_workspace_roots: bool,
+        /// Selects the versioned command hook payload. Unset and version 1 retain legacy input.
+        #[serde(
+            default,
+            rename = "inputVersion",
+            skip_serializing_if = "Option::is_none"
+        )]
+        input_version: Option<u8>,
         /// Approximate token threshold for spilling this hook's `additionalContext` to disk.
         /// Unset uses 2,500 tokens; `0` disables spilling for this hook. The threshold is
         /// evaluated against the original context; a spilled preview also includes recovery

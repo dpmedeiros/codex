@@ -1409,7 +1409,7 @@ pub(crate) fn function_hook_tool_name(tool_name: &ToolName) -> HookToolName {
     HookToolName::new(flat_tool_name(tool_name).into_owned())
 }
 
-fn function_hook_tool_input(arguments: &str) -> Value {
+pub(crate) fn function_hook_tool_input(arguments: &str) -> Value {
     if arguments.trim().is_empty() {
         return Value::Object(serde_json::Map::new());
     }

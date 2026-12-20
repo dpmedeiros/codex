@@ -521,6 +521,7 @@ mod tests {
                 command: "echo hook".to_string(),
                 r#async,
                 env: std::collections::HashMap::new(),
+                input_version: None,
             },
         }
     }
