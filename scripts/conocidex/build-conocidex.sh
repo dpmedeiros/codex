@@ -21,20 +21,67 @@ require_clean_checkout() {
 
 build_binaries() (
     cd -- "$checkout/codex-rs"
-    local host_target v8_paths
+    local toolchain host_target v8_paths
     local -a v8_pair
-    host_target=$(rustc -vV | sed -n 's/^host: //p')
+    toolchain=$(python3 -c '
+import sys
+import tomllib
+
+with open(sys.argv[1], "rb") as manifest:
+    channel = tomllib.load(manifest).get("toolchain", {}).get("channel")
+if not isinstance(channel, str) or not channel:
+    sys.exit("The workspace rust-toolchain.toml must specify a toolchain channel.")
+print(channel)
+' rust-toolchain.toml)
+    host_target=$(rustc "+$toolchain" -vV | sed -n 's/^host: //p')
     [[ -n "$host_target" ]] || die "Could not resolve the workspace toolchain's host target."
     v8_paths=$(python3 "$tooling/resolve-rusty-v8.py" "$checkout" "$host_target" "$v8_cache")
     mapfile -t v8_pair <<<"$v8_paths"
     [[ ${#v8_pair[@]} = 2 && -f ${v8_pair[0]} && -f ${v8_pair[1]} ]] \
         || die "Could not resolve the two verified Codex V8 artifacts."
     export RUSTY_V8_ARCHIVE=${v8_pair[0]} RUSTY_V8_SRC_BINDING_PATH=${v8_pair[1]}
-    cargo fetch --locked --target "$host_target"
-    cargo build --locked --jobs 2 --package codex-cli --bin codex \
+    cargo "+$toolchain" fetch --locked --target "$host_target"
+    cargo "+$toolchain" build --locked --jobs 2 --package codex-cli --bin codex \
         --package codex-code-mode-host --bin codex-code-mode-host \
-        --package codex-config-schema --bin codex-write-config-schema
+        --package codex-config-schema --bin codex-write-config-schema \
+        --message-format=json-render-diagnostics | report_artifact_paths
 )
+
+report_artifact_paths() {
+    # Cargo reports the executable paths for this invocation, including a configured target triple.
+    python3 -c '
+import json
+import sys
+from pathlib import Path
+
+required = ("codex", "codex-code-mode-host", "codex-write-config-schema")
+executables = {}
+for line in sys.stdin:
+    try:
+        message = json.loads(line)
+    except json.JSONDecodeError:
+        print(line, file=sys.stderr, end="")
+        continue
+    if message.get("reason") != "compiler-artifact":
+        continue
+    target = message["target"]
+    name = target["name"]
+    path = message.get("executable")
+    if name not in required or target["kind"] != ["bin"] or path is None:
+        continue
+    if not Path(path).is_absolute() or "\n" in path:
+        sys.exit(f"Cargo reported an invalid executable path for {name}: {path!r}")
+    if name in executables and executables[name] != path:
+        sys.exit(f"Cargo reported multiple executables for {name}. Build one target at a time.")
+    executables[name] = path
+
+missing = [name for name in required if name not in executables]
+if missing:
+    sys.exit("Missing Cargo executables: " + ", ".join(missing))
+for name in required:
+    print(executables[name])
+'
+}
 
 cleanup() {
     local result=$?
@@ -91,17 +138,18 @@ flock 8
 
 stage="locked dependency fetch and compilation"
 printf 'Building Conocidex revision %s.\n' "$revision"
-build_binaries
+build_binaries > "$staging/cargo-executables"
+mapfile -t executables < "$staging/cargo-executables"
 
 stage="configuration schema check and packaging"
-"$CARGO_TARGET_DIR/debug/codex-write-config-schema" --out "$staging/config.schema.json"
+"${executables[2]}" --out "$staging/config.schema.json"
 cmp "$checkout/codex-rs/core/config.schema.json" "$staging/config.schema.json" \
     || die "The Conocidex config schema needs regeneration."
 
 bundle="$staging/bundle"
 mkdir -- "$bundle"
-install -m 0755 -- "$CARGO_TARGET_DIR/debug/codex" "$bundle/conocidex"
-install -m 0755 -- "$CARGO_TARGET_DIR/debug/codex-code-mode-host" "$bundle/codex-code-mode-host"
+install -m 0755 -- "${executables[0]}" "$bundle/conocidex"
+install -m 0755 -- "${executables[1]}" "$bundle/codex-code-mode-host"
 if command -v strip >/dev/null; then
     strip --strip-unneeded -- "$bundle/conocidex" "$bundle/codex-code-mode-host"
 fi

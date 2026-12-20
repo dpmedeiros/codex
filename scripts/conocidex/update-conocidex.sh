@@ -214,6 +214,26 @@ rebase_feature() {
     done
 }
 
+
+replay_conocidex_commit() {
+    local revision=$1 pending unmerged
+    if checkout_git cherry-pick --empty=drop "$revision"; then
+        return 0
+    fi
+
+    # Git can stop after rerere has staged every resolution for this replay.
+    pending=$(checkout_git rev-parse --verify CHERRY_PICK_HEAD) || return 1
+    unmerged=$(checkout_git ls-files --unmerged) || return 1
+    [[ "$pending" = "$revision" && -z "$unmerged" ]] \
+        && checkout_git diff --quiet \
+        && checkout_git diff --cached --check || return 1
+    if checkout_git diff --cached --quiet; then
+        checkout_git cherry-pick --skip
+    else
+        checkout_git cherry-pick --continue
+    fi
+}
+
 rebuild=0
 if [[ "$integration_base" != "$new_main" ]]; then rebuild=1; fi
 for branch in "${branches[@]}"; do
@@ -252,7 +272,7 @@ if (( rebuild )); then
             checkout_git commit -m "Integrate $branch into Conocidex"
         else
             printf 'Replaying Conocidex commit %s onto %s.\n' "$revision" "$(checkout_git rev-parse HEAD)"
-            checkout_git cherry-pick --empty=drop "$revision" || die "Could not replay Conocidex-only commit $revision."
+            replay_conocidex_commit "$revision" || die "Could not replay Conocidex-only commit $revision."
         fi
     done
 else
