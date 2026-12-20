@@ -1,0 +1,14 @@
+[Unit]
+Description=Deliver pending Conocidex desktop notifications
+PartOf=graphical-session.target
+After=plasma-plasmashell.service
+
+[Service]
+Type=exec
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin
+EnvironmentFile=-%h/.config/conocidex/maintenance.env
+ExecStart=%h/.local/libexec/conocidex/notify-conocidex.sh --pending
+RuntimeMaxSec=3m
+
+[Install]
+WantedBy=graphical-session.target
