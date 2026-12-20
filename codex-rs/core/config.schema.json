@@ -2880,7 +2880,7 @@
               "type": "boolean"
             },
             "inputVersion": {
-              "description": "Select the versioned PostToolUse input for a command hook. Unset and version 1 retain the legacy payload.",
+              "description": "Select the versioned command hook payload. Unset and version 1 retain legacy input.",
               "format": "uint8",
               "minimum": 0.0,
               "type": "integer"

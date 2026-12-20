@@ -8,6 +8,7 @@ use codex_config::ConfigLayerEntry;
 use codex_config::ConfigLayerSource;
 use codex_config::ConfigLayerStack;
 use codex_config::HookEventsToml;
+use codex_config::HookFailurePolicy;
 use codex_config::HookHandlerConfig;
 use codex_config::HookStateToml;
 use codex_config::HooksFile;
@@ -734,8 +735,10 @@ fn append_matcher_groups(
                     additional_context_limit,
                 } => {
                     if let Some(version) = input_version
-                        && (version != 1
-                            && (version != 2 || event_name != HookEventName::PostToolUse))
+                        && version != 1
+                        && (version != 2
+                            || !(event_name == HookEventName::PostToolUse
+                                || event_name == HookEventName::PreToolUse && !r#async))
                     {
                         source.record_load_failure(
                             format!(
@@ -938,7 +941,23 @@ fn append_matcher_groups(
                 || declaration_hash.clone(),
                 |hash| format!("{declaration_hash}/{hash}"),
             );
-            let enabled = hook_enabled(source.is_managed, builtin, state);
+            let versioned = matches!(
+                kind,
+                ConfiguredHandlerKind::Command {
+                    input_version: Some(2),
+                    ..
+                }
+            );
+            let disabled_by_trust_bypass =
+                versioned && source.bypass_hook_trust && source.plugin_id.is_some();
+            let enabled =
+                hook_enabled(source.is_managed, builtin, state) && !disabled_by_trust_bypass;
+            if disabled_by_trust_bypass {
+                warnings.push(format!(
+                    "version-2 plugin dispatch hooks are unavailable when bypassing hook trust: {}",
+                    source.path.display()
+                ));
+            }
             let trusted_hash = hook_trusted_hash(source.is_managed, state);
             let plugin_trust = if !builtin
                 && (!source.bypass_hook_trust || source.plugin_content_hash.is_some())
@@ -1013,13 +1032,15 @@ fn append_matcher_groups(
                 current_hash,
                 trust_status,
             });
+            let explicitly_trusted = matches!(
+                trust_status,
+                HookTrustStatus::Managed | HookTrustStatus::Trusted
+            );
             if enabled
-                && (source.bypass_hook_trust
-                    || (source.plugin_content_hash.is_none() && plugin_trust.is_some())
-                    || matches!(
-                        trust_status,
-                        HookTrustStatus::Managed | HookTrustStatus::Trusted
-                    ))
+                && (explicitly_trusted
+                    || !versioned
+                        && (source.bypass_hook_trust
+                            || (source.plugin_content_hash.is_none() && plugin_trust.is_some())))
             {
                 handlers.push(ConfiguredHandler {
                     builtin,
@@ -1028,7 +1049,11 @@ fn append_matcher_groups(
                     matcher: compiled_matcher.clone(),
                     timeout_sec,
                     status_message,
-                    on_failure: on_failure.unwrap_or_default(),
+                    on_failure: if versioned {
+                        HookFailurePolicy::Block
+                    } else {
+                        on_failure.unwrap_or_default()
+                    },
                     include_workspace_roots: match config {
                         HookHandlerConfig::Command {
                             include_workspace_roots,

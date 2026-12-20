@@ -544,7 +544,15 @@ impl ClaudeHooksEngine {
     }
 
     pub(crate) fn preview_pre_tool_use(&self, request: &PreToolUseRequest) -> Vec<HookRunSummary> {
-        crate::events::pre_tool_use::preview(&self.handlers, request)
+        self.preview_pre_tool_use_phase(request, crate::PreToolUsePhase::Ordinary)
+    }
+
+    pub(crate) fn preview_pre_tool_use_phase(
+        &self,
+        request: &PreToolUseRequest,
+        phase: crate::PreToolUsePhase<'_>,
+    ) -> Vec<HookRunSummary> {
+        crate::events::pre_tool_use::preview(&self.handlers, request, phase)
     }
 
     pub(crate) fn preview_permission_request(
@@ -588,7 +596,21 @@ impl ClaudeHooksEngine {
         request: PreToolUseRequest,
         human_approval_enabled: bool,
     ) -> PreToolUseOutcome {
-        crate::events::pre_tool_use::run(self, request, human_approval_enabled).await
+        self.run_pre_tool_use_phase(
+            request,
+            crate::PreToolUsePhase::Ordinary,
+            human_approval_enabled,
+        )
+        .await
+    }
+
+    pub(crate) async fn run_pre_tool_use_phase(
+        &self,
+        request: PreToolUseRequest,
+        phase: crate::PreToolUsePhase<'_>,
+        human_approval_enabled: bool,
+    ) -> PreToolUseOutcome {
+        crate::events::pre_tool_use::run(self, request, phase, human_approval_enabled).await
     }
 
     pub(crate) async fn run_permission_request(
