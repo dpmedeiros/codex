@@ -16,7 +16,11 @@ cat ../conocidex-build/source-revision
 
 The checkout must be clean. Choose a new output directory outside that checkout. The build downloads locked Cargo dependencies and verifies the V8 assets against checksums pinned in the source. It uses the development profile with debug information disabled and strips the binaries when `strip` is available. A successful build prints `Built and verified Conocidex <revision> at <path>.` and exits with status 0. The output contains `conocidex`, its sibling `codex-code-mode-host`, and `source-revision`. Build and verification failures exit nonzero without publishing a new bundle. This command builds locally without pushing or changing the installed executable.
 
-The core regressions use synthetic local model responses. To include stock-runtime comparison, pass the absolute path to a stock Codex executable as the second argument. Set `CONOCIDEX_PLUGIN_CACHE` to include the installed-plugin smoke test against the pinned versions of Independent Implementation and Engineering Writing in that cache. The scheduled updater includes that smoke test using the user's Codex plugin cache by default. Consult the [fixture source](acceptance/installed_hooks_smoke.py) for its exact version expectations.
+The core regressions use synthetic local model responses. To include stock-runtime comparison, pass the absolute path to a stock Codex executable as the second argument.
+
+Set `CONOCIDEX_PLUGIN_CACHE` to the absolute path of an installed plugin cache. The scheduled updater defaults to the user's Codex plugin cache. The verifier selects the highest numeric version of Independent Implementation in that cache that contains `evals/conocidex/run.py`. It runs the installed-plugin smoke test with that version and Engineering Writing 0.5.16 on the candidate and on stock Codex if supplied. If the cache has no version containing the runner, the smoke test uses Independent Implementation 0.2.44.
+
+The verifier runs the Independent Implementation acceptance suite on the candidate using the checkout's runtime fixtures. Set `CONOCIDEX_INDEPENDENT_IMPLEMENTATION_PACKAGE` to the absolute path of a trusted package directory containing `evals/conocidex/run.py` to choose a specific copy of the suite, including when building without a cache. This setting controls the acceptance suite. The smoke test still uses the cache selection. An invalid override or a failing suite fails verification. The verifier reports a skip when no suite is available.
 
 The standalone build stores its Cargo target and V8 assets under `${XDG_CACHE_HOME:-$HOME/.cache}/conocidex`. Set `CONOCIDEX_CARGO_TARGET_DIR` or `CONOCIDEX_V8_CACHE_DIR` to reuse different caches. Supply absolute paths.
 
@@ -139,17 +143,18 @@ systemctl --user daemon-reload
 systemctl --user enable --now conocidex-notifications.service
 ```
 
-Set any overrides in `~/.config/conocidex/maintenance.env` before running the service. Use absolute paths for `CARGO_HOME`, `RUSTUP_HOME`, `CONOCIDEX_CARGO_TARGET_DIR`, `CONOCIDEX_V8_CACHE_DIR`, `CONOCIDEX_STOCK_BINARY`, and `CONOCIDEX_PLUGIN_CACHE`. The stock binary is optional. Install the pinned smoke-test plugins in the chosen cache before enabling the service. The dedicated clone has its own `rerere` cache. Copy previously reviewed conflict resolutions from a trusted maintenance checkout if available.
+Set any overrides in `~/.config/conocidex/maintenance.env` before running the service. Use absolute paths for `CARGO_HOME`, `RUSTUP_HOME`, `CONOCIDEX_CARGO_TARGET_DIR`, `CONOCIDEX_V8_CACHE_DIR`, `CONOCIDEX_STOCK_BINARY`, `CONOCIDEX_PLUGIN_CACHE`, and `CONOCIDEX_INDEPENDENT_IMPLEMENTATION_PACKAGE`. The stock binary is optional. Install the smoke-test plugins described in [Build from a fresh checkout](#build-from-a-fresh-checkout) before enabling the service. The dedicated clone has its own `rerere` cache. Copy previously reviewed conflict resolutions from a trusted maintenance checkout if available.
 
-Run `--prepare-only` before enabling the timer with `systemctl --user enable --now conocidex-update.timer`. Repeat the copy command after updating the checked-out maintenance tools to deploy a reviewed change.
+Run `--prepare-only` before enabling the timer with `systemctl --user enable --now conocidex-update.timer`. The scheduled updater runs the build and verifier from its deployed tooling directory. After a maintenance tooling change merges, check out the merged revision and repeat `cp -a scripts/conocidex/. "$tools/"` to deploy it.
 
 ## Run maintenance regressions
 
 ```bash
 scripts/conocidex/test-build-conocidex.sh
+scripts/conocidex/test-verify-conocidex.sh
 scripts/conocidex/test-update-prepare.sh
 python3 scripts/conocidex/test-notify-conocidex.py
 python3 scripts/conocidex/test-rusty-v8-resolver.py
 ```
 
-The build and updater tests use disposable repositories and stand-in binaries. The updater tests exercise branch rebasing, conflict reuse, verification failure, a stale lease, atomic publication into a local remote, and installation with a previous-release link. The V8 resolver tests check asset integrity and cache reuse. Run the standalone build to exercise the full executable regression suite on real artifacts.
+The build, verifier, and updater tests use disposable fixtures and stand-in binaries. The verifier tests cover suite selection, smoke-test package versions, and propagation of acceptance failures. The updater tests exercise branch rebasing, conflict reuse, verification failure, a stale lease, atomic publication into a local remote, and installation with a previous-release link. The V8 resolver tests check asset integrity and cache reuse. Run the standalone build to exercise the full executable regression suite on real artifacts.
