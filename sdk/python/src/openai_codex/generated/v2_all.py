@@ -2313,6 +2313,8 @@ class HookEventName(Enum):
     pre_model_request = "preModelRequest"
     post_model_request = "postModelRequest"
     pre_tool_use = "preToolUse"
+    pre_skill_use = "preSkillUse"
+    post_skill_use = "postSkillUse"
     permission_request = "permissionRequest"
     post_tool_use = "postToolUse"
     pre_compact = "preCompact"
@@ -2756,11 +2758,17 @@ class ManagedHooksRequirements(BaseModel):
         list[ConfiguredHookMatcherGroup] | None,
         Field(alias="PostModelRequest", validate_default=True),
     ] = []
+    post_skill_use: Annotated[
+        list[ConfiguredHookMatcherGroup] | None, Field(alias="PostSkillUse", validate_default=True)
+    ] = []
     post_tool_use: Annotated[list[ConfiguredHookMatcherGroup], Field(alias="PostToolUse")]
     pre_compact: Annotated[list[ConfiguredHookMatcherGroup], Field(alias="PreCompact")]
     pre_model_request: Annotated[
         list[ConfiguredHookMatcherGroup] | None,
         Field(alias="PreModelRequest", validate_default=True),
+    ] = []
+    pre_skill_use: Annotated[
+        list[ConfiguredHookMatcherGroup] | None, Field(alias="PreSkillUse", validate_default=True)
     ] = []
     pre_tool_use: Annotated[list[ConfiguredHookMatcherGroup], Field(alias="PreToolUse")]
     session_end: Annotated[
