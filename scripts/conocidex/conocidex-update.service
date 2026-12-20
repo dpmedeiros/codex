@@ -1,0 +1,10 @@
+[Unit]
+Description=Synchronize, verify and install Conocidex
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:%h/.cargo/bin:/usr/local/bin:/usr/bin
+EnvironmentFile=-%h/.config/conocidex/maintenance.env
+ExecStart=%h/.local/libexec/conocidex/update-conocidex.sh
+TimeoutStartSec=3h
+Nice=10
