@@ -169,7 +169,7 @@ pub(crate) async fn run_with_guides(
             human_approval_reason: None,
         };
     }
-    let matched = matched.into_iter().cloned().collect();
+    let matched: Vec<_> = matched.into_iter().cloned().collect();
 
     let mut input = match command_input(&request) {
         Ok(input) => input,

@@ -976,16 +976,17 @@ fn append_matcher_groups(
                 || declaration_hash.clone(),
                 |hash| format!("{declaration_hash}/{hash}"),
             );
-            let disabled_by_trust_bypass = event_name == HookEventName::PreToolUse
-                && source.bypass_hook_trust
-                && source.plugin_id.is_some()
+            let versioned_dispatch = event_name == HookEventName::PreToolUse
                 && matches!(
-                    kind,
+                    &kind,
                     ConfiguredHandlerKind::Command {
                         input_version: Some(2),
+                        guide_requirements,
                         ..
-                    }
+                    } if guide_requirements.is_empty()
                 );
+            let disabled_by_trust_bypass =
+                versioned_dispatch && source.bypass_hook_trust && source.plugin_id.is_some();
             let enabled =
                 hook_enabled(source.is_managed, builtin, state) && !disabled_by_trust_bypass;
             if disabled_by_trust_bypass {
@@ -1087,7 +1088,7 @@ fn append_matcher_groups(
             );
             if enabled
                 && (explicitly_trusted
-                    || !versioned
+                    || !versioned_dispatch
                         && (source.bypass_hook_trust
                             || (source.plugin_content_hash.is_none() && plugin_trust.is_some())))
             {
@@ -1098,7 +1099,7 @@ fn append_matcher_groups(
                     matcher: compiled_matcher.clone(),
                     timeout_sec,
                     status_message,
-                    on_failure: if versioned {
+                    on_failure: if versioned_dispatch {
                         HookFailurePolicy::Block
                     } else {
                         on_failure.unwrap_or_default()
