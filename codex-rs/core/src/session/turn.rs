@@ -3323,24 +3323,24 @@ async fn try_run_sampling_request(
     let mut resampling = crate::guardian::ResponseResampling::new(&sess, &prompt);
     let interrupt_at_boundary = SamplingInterrupt::enabled(&turn_context);
     let wait_for_output = audio_recovery.wait_for_output();
-    let guide_input_check = if !turn_context.session_source.is_non_root_agent()
-        && !sess.is_hosted_worker()
-        && let Some(instructions) = turn_context.developer_instructions.as_deref()
-    {
-        let (request_id, attempt) = sampling_request.next_identity();
-        codex_hooks::GuideInputCheck::prepare(
-            sess.hooks().guide_requirements(),
-            turn_context.config.codex_home.as_path(),
-            instructions,
-            sess.thread_id().to_string(),
-            request_id,
-            attempt,
-        )
-        .await
-    } else {
-        None
-    };
     let mut stream_request = async |prompt: Arc<Prompt>| {
+        let guide_input_check = if !turn_context.session_source.is_non_root_agent()
+            && !sess.is_hosted_worker()
+            && let Some(instructions) = turn_context.developer_instructions.as_deref()
+        {
+            let (request_id, attempt) = sampling_request.next_identity();
+            codex_hooks::GuideInputCheck::prepare(
+                sess.hooks().guide_requirements(),
+                turn_context.config.codex_home.as_path(),
+                instructions,
+                sess.thread_id().to_string(),
+                request_id,
+                attempt,
+            )
+            .await
+        } else {
+            None
+        };
         let send = client_session
             .open_model_response(
                 &prompt,
