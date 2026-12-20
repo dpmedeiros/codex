@@ -2653,6 +2653,8 @@
         "preModelRequest",
         "postModelRequest",
         "preToolUse",
+        "preSkillUse",
+        "postSkillUse",
         "permissionRequest",
         "postToolUse",
         "preCompact",
