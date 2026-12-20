@@ -1816,6 +1816,7 @@ impl EventMsg {
 pub enum HookEventName {
     PreToolUse,
     PreSkillUse,
+    PostSkillUse,
     PermissionRequest,
     PostToolUse,
     PreCompact,

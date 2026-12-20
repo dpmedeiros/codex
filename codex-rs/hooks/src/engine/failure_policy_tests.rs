@@ -278,6 +278,7 @@ async fn run(engine: &ClaudeHooksEngine, event: HookEventName) -> (bool, Vec<Hoo
             )
         }
         HookEventName::PreSkillUse
+        | HookEventName::PostSkillUse
         | HookEventName::SessionEnd
         | HookEventName::PreModelRequest
         | HookEventName::PostModelRequest => {

@@ -28,6 +28,7 @@ use crate::hook_environment_executor::with_environment_hooks;
 use crate::hook_runtime::check_structured_host_skill_selections;
 use crate::hook_runtime::drain_async_hook_results;
 use crate::hook_runtime::legacy_notify_input_messages;
+use crate::hook_runtime::report_injected_host_skills;
 use crate::hook_runtime::run_legacy_after_agent_hook;
 use crate::hook_runtime::run_pending_session_start_hooks;
 use crate::hook_runtime::run_turn_stop_hooks;
@@ -137,6 +138,7 @@ use codex_protocol::protocol::SafetyBufferingEvent;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::WarningEvent;
 use codex_protocol::user_input::UserInput;
+use codex_skills::SkillMetadata;
 use codex_skills::ToolMentionKind;
 use codex_skills::app_id_from_path;
 use codex_skills::build_skill_name_counts;
@@ -383,18 +385,21 @@ pub(crate) async fn run_turn(
     let user_input = input_for_extensions(&input);
     let allow_plugin_mentions = sess.isolation != SessionIsolation::Explicit
         && !crate::guardian::is_basic_session_source(&turn_context.session_source);
-    if allow_plugin_mentions {
-        let blocked = cancellation_token
+    let accepted_skill_activations = if allow_plugin_mentions {
+        let Some(Some(accepted)) = cancellation_token
             .run_until_cancelled(check_structured_host_skill_selections(
                 &sess,
                 &turn_context,
                 &user_input,
             ))
-            .await;
-        if blocked != Some(false) {
+            .await
+        else {
             return Ok(None);
-        }
-    }
+        };
+        accepted
+    } else {
+        Vec::new()
+    };
     let McpStartupRequirements {
         required_servers,
         required_plugins,
@@ -522,13 +527,20 @@ pub(crate) async fn run_turn(
             &user_input,
             &mentioned_plugins,
             &cancellation_token,
+            !accepted_skill_activations.is_empty(),
         ),
         cancellation_token
             .run_until_cancelled(turn_diff_display_roots(first_step_context.as_ref())),
     );
     drop(user_input);
-    let (Some((injection_items, explicitly_enabled_connectors)), Some(display_roots)) =
-        (extensions, display_roots)
+    let (
+        Some(TurnSkillInjections {
+            items: injection_items,
+            explicitly_enabled_connectors,
+            winning_host_skills,
+        }),
+        Some(display_roots),
+    ) = (extensions, display_roots)
     else {
         return Ok(None);
     };
@@ -558,6 +570,20 @@ pub(crate) async fn run_turn(
             std::slice::from_ref(&response_item),
         )
         .await;
+    }
+
+    if !accepted_skill_activations.is_empty()
+        && cancellation_token
+            .run_until_cancelled(report_injected_host_skills(
+                &sess,
+                &turn_context,
+                &accepted_skill_activations,
+                &winning_host_skills,
+            ))
+            .await
+            .is_none()
+    {
+        return Ok(None);
     }
 
     if super::async_compaction::enabled(&sess, &turn_context) {
@@ -1486,6 +1512,14 @@ async fn required_mcp_servers_for_input(
     (required_servers.into_iter().collect(), mentioned_plugins)
 }
 
+#[derive(Default)]
+struct TurnSkillInjections {
+    items: Vec<ResponseItem>,
+    explicitly_enabled_connectors: HashSet<String>,
+    /// The host source is supported only when a winning fragment was prepared for recording.
+    winning_host_skills: Vec<SkillMetadata>,
+}
+
 #[instrument(level = "trace", skip_all)]
 async fn build_skills_and_plugins(
     sess: &Arc<Session>,
@@ -1493,13 +1527,14 @@ async fn build_skills_and_plugins(
     user_input: &[UserInput],
     mentioned_plugins: &[crate::plugins::PluginCapabilitySummary],
     cancellation_token: &CancellationToken,
-) -> Option<(Vec<ResponseItem>, HashSet<String>)> {
+    track_host_fragments: bool,
+) -> Option<TurnSkillInjections> {
     let turn_context = step_context.turn.as_ref();
     // Do not interpret mentions in untrusted input as requests to load skills or plugins.
     if sess.isolation == SessionIsolation::Explicit
         || crate::guardian::is_basic_session_source(&turn_context.session_source)
     {
-        return Some((Vec::new(), HashSet::new()));
+        return Some(TurnSkillInjections::default());
     }
 
     let tracking = build_track_events_context(
@@ -1535,6 +1570,13 @@ async fn build_skills_and_plugins(
         HostSkillsSnapshot::for_step(&step_context.extension_data, &turn_context.extension_data)?;
     let skills_outcome = skills_snapshot.outcome();
     let connector_slug_counts = build_connector_slug_counts(&available_connectors);
+    let previous_host_prompt_claims = track_host_fragments
+        .then(|| {
+            turn_context
+                .extension_data
+                .get::<InjectedHostSkillPrompts>()
+        })
+        .flatten();
     let extension_injection_items =
         build_extension_turn_input_items(sess, step_context, user_input, cancellation_token)
             .await?;
@@ -1625,7 +1667,7 @@ async fn build_skills_and_plugins(
         }
     }
 
-    let mut injection_items = match injected_host_skill_prompts {
+    let mut injection_items = match injected_host_skill_prompts.as_ref() {
         Some(injected_host_skill_prompts) => skill_items
             .into_iter()
             .zip(injected_host_skills.iter())
@@ -1639,7 +1681,27 @@ async fn build_skills_and_plugins(
     };
     injection_items.extend(plugin_items);
     injection_items.extend(extension_injection_items);
-    Some((injection_items, explicitly_enabled_connectors))
+    // The extension stores a fresh claim for host fragments it actually contributes.
+    // A stale or superseded claim can suppress the fallback, but cannot prove injection.
+    let winning_host_skills = injected_host_skills
+        .into_iter()
+        .filter(|_| track_host_fragments)
+        .filter(|skill| {
+            let path = skill.path_to_skills_md.inferred_native_path_string();
+            injected_host_skill_prompts.as_ref().is_none_or(|claims| {
+                !claims.is_superseded_path(&path)
+                    && (!claims.contains_path(&path)
+                        || previous_host_prompt_claims
+                            .as_ref()
+                            .is_none_or(|previous| !Arc::ptr_eq(previous, claims)))
+            })
+        })
+        .collect();
+    Some(TurnSkillInjections {
+        items: injection_items,
+        explicitly_enabled_connectors,
+        winning_host_skills,
+    })
 }
 
 #[tracing::instrument(

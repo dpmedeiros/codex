@@ -31,7 +31,7 @@ pub struct SkillActivationCaller {
 }
 
 #[derive(Debug)]
-pub struct PreSkillUseRequest {
+pub struct SkillActivationRequest {
     pub session_id: String,
     pub turn_id: String,
     pub invocation_id: String,
@@ -46,52 +46,71 @@ pub struct PreSkillUseOutcome {
     pub block_reason: Option<String>,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum SkillActivationPhase {
+    Preflight,
+    Injected,
+}
+
+impl SkillActivationPhase {
+    fn event(self) -> HookEventName {
+        match self {
+            Self::Preflight => HookEventName::PreSkillUse,
+            Self::Injected => HookEventName::PostSkillUse,
+        }
+    }
+}
+
 pub(crate) fn preview(
     handlers: &[ConfiguredHandler],
-    request: &PreSkillUseRequest,
+    request: &SkillActivationRequest,
+    phase: SkillActivationPhase,
 ) -> Vec<HookRunSummary> {
-    dispatcher::select_handlers(
-        handlers,
-        HookEventName::PreSkillUse,
-        Some(&request.skill.id),
-    )
-    .into_iter()
-    .map(|handler| {
-        common::hook_run_for_tool_use(
-            dispatcher::running_summary(&handler),
-            &request.invocation_id,
-        )
-    })
-    .collect()
+    dispatcher::select_handlers(handlers, phase.event(), Some(&request.skill.id))
+        .into_iter()
+        .map(|handler| {
+            common::hook_run_for_tool_use(
+                dispatcher::running_summary(&handler),
+                &request.invocation_id,
+            )
+        })
+        .collect()
 }
 
 pub(crate) async fn run(
     engine: &ClaudeHooksEngine,
-    request: PreSkillUseRequest,
+    request: &SkillActivationRequest,
+    phase: SkillActivationPhase,
 ) -> PreSkillUseOutcome {
-    let matched = dispatcher::select_handlers(
-        &engine.handlers,
-        HookEventName::PreSkillUse,
-        Some(&request.skill.id),
-    );
-    let input = serde_json::json!({
-        "hook_event_name": "PreSkillUse",
+    let matched =
+        dispatcher::select_handlers(&engine.handlers, phase.event(), Some(&request.skill.id));
+    let mut input = serde_json::json!({
+        "hook_event_name": dispatcher::hook_event_name_label(phase.event()),
         "session_id": request.session_id,
         "turn_id": request.turn_id,
         "invocation_id": request.invocation_id,
         "cwd": request.cwd.display().to_string(),
         "caller": request.caller,
         "skill": request.skill,
-        "origin": "structured",
-        "selection_stage": "host_preflight"
+        "origin": "structured"
     });
+    let parse = match phase {
+        SkillActivationPhase::Preflight => {
+            input["selection_stage"] = serde_json::json!("host_preflight");
+            parse_preflight
+        }
+        SkillActivationPhase::Injected => {
+            input["status"] = serde_json::json!("injected");
+            parse_injected
+        }
+    };
     let results = dispatcher::execute_handlers(
         engine,
         matched,
         &input,
         &request.cwd,
-        Some(request.turn_id),
-        parse_completed,
+        Some(request.turn_id.clone()),
+        parse,
     )
     .await;
     let block_reason = results.iter().find_map(|result| result.data.clone());
@@ -102,6 +121,39 @@ pub(crate) async fn run(
     PreSkillUseOutcome {
         hook_events,
         block_reason,
+    }
+}
+
+fn parse_injected(
+    handler: &ConfiguredHandler,
+    result: HandlerRunResult,
+    turn_id: Option<String>,
+) -> dispatcher::ParsedHandler<Option<String>> {
+    let error = match (&result.error, result.exit_code) {
+        (Some(error), _) => Some(error.clone()),
+        (None, Some(0)) => None,
+        (None, Some(code)) => Some(format!("PostSkillUse hook exited with code {code}")),
+        (None, None) => Some("PostSkillUse hook exited without a status code".to_string()),
+    };
+    let status = if error.is_some() {
+        HookRunStatus::Failed
+    } else {
+        HookRunStatus::Completed
+    };
+    let entries = error
+        .into_iter()
+        .map(|text| HookOutputEntry {
+            kind: HookOutputEntryKind::Error,
+            text,
+        })
+        .collect();
+    dispatcher::ParsedHandler {
+        completed: HookCompletedEvent {
+            turn_id,
+            run: dispatcher::completed_summary(handler, &result, status, entries),
+        },
+        data: None,
+        completion_order: 0,
     }
 }
 
@@ -154,7 +206,7 @@ fn block_decision(result: &HandlerRunResult) -> Result<Option<String>, String> {
     }
 }
 
-fn parse_completed(
+fn parse_preflight(
     handler: &ConfiguredHandler,
     result: HandlerRunResult,
     turn_id: Option<String>,
