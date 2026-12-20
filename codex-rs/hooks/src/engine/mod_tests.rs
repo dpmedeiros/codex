@@ -1311,6 +1311,85 @@ fn trusted_plugin_hook_stack(
 }
 
 #[test]
+fn bypass_mode_disables_trusted_versioned_plugin_dispatch_hooks() {
+    let temp = tempdir().expect("create plugin fixture");
+    let plugin_root =
+        AbsolutePathBuf::try_from(temp.path().join("fixture-plugin")).expect("plugin root");
+    fs::create_dir_all(plugin_root.join("hooks")).expect("create hook folder");
+    let source_path = plugin_root.join("hooks/hooks.json");
+    let declaration = serde_json::json!({
+        "PreToolUse": [{
+            "matcher": "^spawn_agent$",
+            "hooks": [
+                {"type": "command", "command": "echo versioned fixture", "inputVersion": 2},
+                {"type": "command", "command": "echo legacy fixture"}
+            ]
+        }]
+    });
+    fs::write(
+        source_path.as_path(),
+        serde_json::json!({"hooks": declaration.clone()}).to_string(),
+    )
+    .expect("write synthetic plugin hook declaration");
+    let sources = vec![PluginHookSource {
+        plugin_id: PluginId::parse("fixture@test").expect("plugin id"),
+        plugin_data_root: plugin_root.join("data"),
+        plugin_root,
+        source_path: source_path.clone(),
+        source_relative_path: "hooks/hooks.json".to_string(),
+        hooks: serde_json::from_value(declaration).expect("parse hook declaration"),
+    }];
+    let stack = trusted_plugin_hook_stack(
+        AbsolutePathBuf::try_from(temp.path().join("config.toml")).expect("config path"),
+        &sources,
+    );
+    let normal = super::discovery::discover_handlers(
+        Some(&stack),
+        sources.clone(),
+        Vec::new(),
+        /*bypass_hook_trust*/ false,
+        DiscoveryMode::Runtime,
+    );
+    assert_eq!(normal.handlers.len(), 2);
+    assert!(normal.handlers[0].uses_versioned_input());
+    assert!(!normal.handlers[1].uses_versioned_input());
+    let versioned_key = &normal.hook_entries[0].key;
+    assert_eq!(
+        normal.hook_entries[0].trust_status,
+        HookTrustStatus::Trusted
+    );
+
+    let bypass = super::discovery::discover_handlers(
+        Some(&stack),
+        sources,
+        Vec::new(),
+        /*bypass_hook_trust*/ true,
+        DiscoveryMode::Runtime,
+    );
+    assert_eq!(bypass.handlers.len(), 1);
+    assert!(matches!(
+        &bypass.handlers[0].kind,
+        ConfiguredHandlerKind::Command {
+            command, input_version: None, ..
+        } if command == "echo legacy fixture"
+    ));
+    let listed_as_disabled = bypass
+        .hook_entries
+        .iter()
+        .any(|entry| &entry.key == versioned_key && !entry.enabled);
+    let warned = bypass.warnings.iter().any(|warning| {
+        let message = warning.to_ascii_lowercase();
+        message.contains("bypass")
+            && message.contains("version")
+            && warning.contains(&source_path.display().to_string())
+    });
+    assert!(
+        listed_as_disabled || warned,
+        "report that the versioned plugin hook cannot control dispatch in bypass mode"
+    );
+}
+
+#[test]
 fn requirements_managed_hooks_load_when_managed_dir_is_missing() {
     let temp = tempdir().expect("create temp dir");
     let missing_dir = temp.path().join("missing-managed-hooks");
