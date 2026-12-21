@@ -34,6 +34,7 @@ make_repositories() {
     mkdir -p -- "$fixture/author/codex-rs/core"
     printf '{"fixtureSchema": true}\n' > "$fixture/author/codex-rs/core/config.schema.json"
     printf '[toolchain]\nchannel = "1.77.0"\n' > "$fixture/author/codex-rs/rust-toolchain.toml"
+    printf '[workspace.package]\nversion = "0.0.0"\n' > "$fixture/author/codex-rs/Cargo.toml"
     printf 'base\n' > "$fixture/author/shared.txt"
     commit "Fixture main"
     local old_main index branch
@@ -70,6 +71,11 @@ make_repositories() {
     commit "A new upstream main"
     author_git push --quiet "$fixture/upstream.git" main
     author_git switch --quiet --detach HEAD
+    printf '[workspace.package]\nversion = "0.180.0-alpha.11"\n' > "$fixture/author/codex-rs/Cargo.toml"
+    commit "Release 0.180.0-alpha.11"
+    author_git tag rust-v0.180.0-alpha.11
+    author_git push --quiet "$fixture/upstream.git" rust-v0.180.0-alpha.11
+    author_git switch --quiet --detach main
     if author_git cherry-pick "$branding_commit" > "$fixture/cherry-pick-training.log" 2>&1; then
         printf 'Expected a conflict while training the Conocidex-only change.\n' >&2
         return 1
@@ -87,7 +93,7 @@ make_repositories() {
 
 make_tools() {
     mkdir -- "$fixture/bin" "$fixture/home" "$fixture/scripts" "$fixture/install"
-    cp -- "$script_dir/update-conocidex.sh" "$script_dir/build-conocidex.sh" "$fixture/scripts/"
+    cp -- "$script_dir/update-conocidex.sh" "$script_dir/build-conocidex.sh" "$script_dir/upstream-version.py" "$fixture/scripts/"
     printf 'keep prior executable\n' > "$fixture/install/conocidex"
 
     cat > "$fixture/bin/git" <<'STUB'
@@ -148,13 +154,15 @@ set -euo pipefail
 shift
 [[ "${RUSTY_V8_ARCHIVE##*/}" = libv8-fixture.a.gz && -f "$RUSTY_V8_ARCHIVE" ]]
 [[ "${RUSTY_V8_SRC_BINDING_PATH##*/}" = fixture-bindings.rs && -f "$RUSTY_V8_SRC_BINDING_PATH" ]]
-if [[ "$*" = 'fetch --locked --target x86_64-unknown-linux-gnu' ]]; then
+grep -Fxq 'version = "0.180.0-alpha.11"' Cargo.toml
+if [[ "$*" = 'update --workspace' || "$*" = 'fetch --locked --target x86_64-unknown-linux-gnu' ]]; then
     exit 0
 fi
 [[ "$1" = build ]]
 touch "$FIXTURE/build-called"
 mkdir -p -- "$CARGO_TARGET_DIR/debug"
-install -m 0755 /usr/bin/true "$CARGO_TARGET_DIR/debug/codex"
+printf '#!/bin/sh\nprintf "codex-cli 0.180.0-alpha.11\\n"\n' > "$CARGO_TARGET_DIR/debug/codex"
+chmod 0755 "$CARGO_TARGET_DIR/debug/codex"
 install -m 0755 /usr/bin/true "$CARGO_TARGET_DIR/debug/codex-code-mode-host"
 cat > "$CARGO_TARGET_DIR/debug/codex-write-config-schema" <<'SCHEMA'
 #!/usr/bin/env bash
@@ -210,6 +218,8 @@ done
 git -C "$checkout" rev-parse HEAD > "$FIXTURE/verification-called"
 [[ ! -f "$FIXTURE/fail-verifier" ]]
 STUB
+    # Cargo fixtures are shell scripts rather than ELF executables.
+    printf '#!/bin/sh\nexit 0\n' > "$fixture/bin/strip"
     chmod +x -- "$fixture/bin/"* "$fixture/scripts/verify-conocidex.sh"
 }
 

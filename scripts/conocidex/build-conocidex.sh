@@ -33,7 +33,7 @@ record_build_stage() {
 }
 
 build_binaries() (
-    cd -- "$checkout/codex-rs"
+    cd -- "$staging/source/codex-rs"
     local toolchain host_target v8_paths
     local -a v8_pair
     toolchain=$(python3 -c '
@@ -53,6 +53,7 @@ print(channel)
     [[ ${#v8_pair[@]} = 2 && -f ${v8_pair[0]} && -f ${v8_pair[1]} ]] \
         || die "Could not resolve the two verified Codex V8 artifacts."
     export RUSTY_V8_ARCHIVE=${v8_pair[0]} RUSTY_V8_SRC_BINDING_PATH=${v8_pair[1]}
+    cargo "+$toolchain" update --workspace
     cargo "+$toolchain" fetch --locked --target "$host_target"
     cargo "+$toolchain" build --locked --jobs 2 --package codex-cli --bin codex \
         --package codex-code-mode-host --bin codex-code-mode-host \
@@ -149,8 +150,14 @@ record_build_stage "build cache lock" build-lock
 exec 8>"$CARGO_TARGET_DIR/.conocidex-build.lock"
 flock 8
 
+record_build_stage "upstream release version" version
+upstream_version=$(python3 "$tooling/upstream-version.py" resolve "$checkout" "$revision")
+mkdir -- "$staging/source"
+git -C "$checkout" archive "$revision" | tar -x -C "$staging/source"
+python3 "$tooling/upstream-version.py" stamp "$staging/source" "$upstream_version"
+
 record_build_stage "locked dependency fetch and compilation" compile
-printf 'Building Conocidex revision %s.\n' "$revision"
+printf 'Building Conocidex revision %s with Codex version %s.\n' "$revision" "$upstream_version"
 build_binaries > "$staging/cargo-executables"
 mapfile -t executables < "$staging/cargo-executables"
 
@@ -168,6 +175,12 @@ if command -v strip >/dev/null; then
 fi
 printf '%s\n' "$revision" > "$bundle/source-revision"
 exec 8>&-
+
+mkdir -- "$staging/version-home"
+actual_version=$(env -i HOME="$staging/version-home" CODEX_HOME="$staging/version-home" \
+    PATH="$PATH" LANG=C.UTF-8 "$bundle/conocidex" --version)
+[[ "$actual_version" = "codex-cli $upstream_version" ]] \
+    || die "Expected codex-cli $upstream_version, got $actual_version."
 
 record_build_stage "executable regression gate" regression
 verification=("$tooling/verify-conocidex.sh" "$checkout" "$bundle/conocidex")

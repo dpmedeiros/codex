@@ -16,9 +16,10 @@ make_checkout() {
         printf 'Missing fresh-checkout entry point %s/build-conocidex.sh\n' "$script_dir" >&2
         return 127
     fi
-    cp -- "$script_dir/build-conocidex.sh" "$scripts/"
+    cp -- "$script_dir/build-conocidex.sh" "$script_dir/upstream-version.py" "$scripts/"
     printf '{"fixtureSchema": true}\n' > "$checkout/codex-rs/core/config.schema.json"
     printf '[toolchain]\nchannel = "1.77.0"\n' > "$checkout/codex-rs/rust-toolchain.toml"
+    printf '[workspace.package]\nversion = "0.0.0"\n' > "$checkout/codex-rs/Cargo.toml"
     git init --quiet "$checkout"
     install -m 0755 -- /usr/bin/true "$fixture/stock executable"
 }
@@ -30,7 +31,7 @@ make_tools() {
 set -euo pipefail
 selected=${RUSTUP_TOOLCHAIN:-workspace-default}
 if [[ ${1:-} = +* ]]; then selected=${1#+}; shift; fi
-[[ "$*" = -vV && "$PWD" = "$FIXTURE_CHECKOUT/codex-rs" ]]
+[[ "$*" = -vV && "$PWD" = */source/codex-rs ]]
 printf 'rustc %s\n' "$selected" >> "$FIXTURE/toolchains"
 printf 'host: x86_64-unknown-linux-gnu\n'
 STUB
@@ -41,10 +42,15 @@ set -euo pipefail
 selected=${RUSTUP_TOOLCHAIN:-workspace-default}
 if [[ ${1:-} = +* ]]; then selected=${1#+}; shift; fi
 printf 'cargo %s\n' "$selected" >> "$FIXTURE/toolchains"
-[[ "$PWD" = "$FIXTURE_CHECKOUT/codex-rs" ]]
-[[ "$STABLE_GIT_COMMIT" = "$(git rev-parse HEAD)" ]]
+[[ "$PWD" = */source/codex-rs ]]
+grep -Fxq 'version = "0.180.0-alpha.11"' Cargo.toml
+[[ "$STABLE_GIT_COMMIT" = "$(git -C "$FIXTURE_CHECKOUT" rev-parse HEAD)" ]]
 [[ -f "$RUSTY_V8_ARCHIVE" && "${RUSTY_V8_ARCHIVE##*/}" = fixture.a.gz ]]
 [[ -f "$RUSTY_V8_SRC_BINDING_PATH" && "${RUSTY_V8_SRC_BINDING_PATH##*/}" = fixture.rs ]]
+if [[ "$*" = 'update --workspace' ]]; then
+    printf 'stamp\n' >> "$FIXTURE/actions"
+    exit 0
+fi
 if [[ "$*" = 'fetch --locked --target x86_64-unknown-linux-gnu' ]]; then
     printf 'fetch\n' >> "$FIXTURE/actions"
     exit 0
@@ -57,7 +63,10 @@ if [[ -n "$FIXTURE_ALT_ARTIFACTS" ]]; then
     artifacts="$CARGO_TARGET_DIR/$CARGO_BUILD_TARGET/debug"
 fi
 mkdir -p -- "$artifacts"
-install -m 0755 -- /usr/bin/true "$artifacts/codex"
+version=0.180.0-alpha.11
+[[ ! -f "$FIXTURE/fail-version" ]] || version=0.0.0
+printf '#!/bin/sh\nprintf "codex-cli %%s\\n" "%s"\n' "$version" > "$artifacts/codex"
+chmod +x "$artifacts/codex"
 install -m 0755 -- /usr/bin/true "$artifacts/codex-code-mode-host"
 cat > "$artifacts/codex-write-config-schema" <<'SCHEMA'
 #!/usr/bin/env bash
@@ -118,6 +127,8 @@ set -euo pipefail
 printf 'verify\n' >> "$FIXTURE/actions"
 [[ ! -f "$FIXTURE/fail-verifier" ]]
 STUB
+    # Cargo fixtures are shell scripts rather than ELF executables.
+    printf '#!/bin/sh\nexit 0\n' > "$fixture/bin/strip"
     chmod +x -- "$fixture/bin/"* "$scripts/verify-conocidex.sh"
 }
 
@@ -176,7 +187,7 @@ check_workspace_toolchain() {
         cat -- "$fixture/pin.log" >&2
         return 1
     }
-    if [[ $(<"$fixture/toolchains") != $'rustc 1.77.0\ncargo 1.77.0\ncargo 1.77.0' ]]; then
+    if [[ $(<"$fixture/toolchains") != $'rustc 1.77.0\ncargo 1.77.0\ncargo 1.77.0\ncargo 1.77.0' ]]; then
         printf 'Build did not select the checkout-pinned toolchain for rustc, Cargo fetch, and Cargo build.\n' >&2
         cat -- "$fixture/toolchains" >&2
         return 1
@@ -189,14 +200,31 @@ make_tools
 git -C "$checkout" add --all
 git -C "$checkout" -c user.name='Conocidex fixture' -c user.email='fixture@example.invalid' \
     commit --quiet -m 'Fixture checkout'
-check_failed_build build $'fetch\nbuild'
-check_failed_build schema $'fetch\nbuild\nschema'
-check_failed_build verifier $'fetch\nbuild\nschema\nverify'
+git clone --quiet "$checkout" "$fixture/upstream"
+upstream_git() {
+    git -C "$fixture/upstream" -c user.name=Fixture -c user.email=fixture@example.invalid "$@"
+}
+printf '[workspace.package]\nversion = "0.180.0-alpha.11"\n' > "$fixture/upstream/codex-rs/Cargo.toml"
+upstream_git commit --quiet -am 'Release 0.180.0-alpha.11'
+upstream_git tag rust-v0.180.0-alpha.11
+printf 'ahead of the fork\n' > "$fixture/upstream/later"
+upstream_git add later
+upstream_git commit --quiet -m 'Unreleased source changes'
+printf '[workspace.package]\nversion = "0.180.0-alpha.12"\n' > "$fixture/upstream/codex-rs/Cargo.toml"
+upstream_git commit --quiet -am 'Release 0.180.0-alpha.12'
+upstream_git tag rust-v0.180.0-alpha.12
+git config --file "$fixture/home/.gitconfig" "url.$fixture/upstream.insteadOf" https://github.com/openai/codex.git
+check_failed_build build $'stamp\nfetch\nbuild'
+check_failed_build schema $'stamp\nfetch\nbuild\nschema'
+check_failed_build version $'stamp\nfetch\nbuild\nschema'
+check_failed_build verifier $'stamp\nfetch\nbuild\nschema\nverify'
 : > "$fixture/actions"
 run_build > "$fixture/success.log"
-test "$(<"$fixture/actions")" = $'fetch\nbuild\nschema\nverify'
+test "$(<"$fixture/actions")" = $'stamp\nfetch\nbuild\nschema\nverify'
 test -x "$output/conocidex"
 test -x "$output/codex-code-mode-host"
+test "$("$output/conocidex" --version)" = 'codex-cli 0.180.0-alpha.11'
+grep -Fxq 'version = "0.0.0"' "$checkout/codex-rs/Cargo.toml"
 revision=$(git -C "$checkout" rev-parse HEAD)
 test "$(<"$output/source-revision")" = "$revision"
 grep -Fxq "Built and verified Conocidex $revision at $output." "$fixture/success.log"
