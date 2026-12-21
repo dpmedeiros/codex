@@ -7,6 +7,11 @@
         "string",
         "null"
       ]
+    },
+    "ReasoningEffort": {
+      "description": "A non-empty reasoning effort value advertised by the model.",
+      "minLength": 1,
+      "type": "string"
     }
   },
   "properties": {
@@ -42,6 +47,13 @@
     "session_id": {
       "type": "string"
     },
+    "supported_reasoning_efforts": {
+      "description": "Present only for opening prompts where a hook may select the turn's effort.",
+      "items": {
+        "$ref": "#/definitions/ReasoningEffort"
+      },
+      "type": "array"
+    },
     "transcript_path": {
       "$ref": "#/definitions/NullableString"
     },
@@ -57,6 +69,7 @@
     "permission_mode",
     "prompt",
     "session_id",
+    "supported_reasoning_efforts",
     "transcript_path",
     "turn_id"
   ],

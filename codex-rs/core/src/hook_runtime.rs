@@ -38,6 +38,8 @@ use codex_otel::HOOK_RUN_METRIC;
 use codex_protocol::SessionId;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::ResponseItem;
+use codex_protocol::openai_models::ModelInfo;
+use codex_protocol::openai_models::ReasoningEffort;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::CodexErrorInfo;
 use codex_protocol::protocol::EventMsg;
@@ -96,6 +98,7 @@ use crate::turn_metadata::ExecutionMetadata;
 pub(crate) struct HookRuntimeOutcome {
     pub should_stop: bool,
     pub additional_contexts: Vec<codex_hooks::HookContext>,
+    pub reasoning_effort: Option<ReasoningEffort>,
 }
 
 pub(crate) enum PreToolUseHookResult {
@@ -128,6 +131,7 @@ impl From<SessionStartOutcome> for ContextInjectingHookOutcome {
             outcome: HookRuntimeOutcome {
                 should_stop,
                 additional_contexts,
+                reasoning_effort: None,
             },
         }
     }
@@ -140,12 +144,14 @@ impl From<UserPromptSubmitOutcome> for ContextInjectingHookOutcome {
             should_stop,
             stop_reason: _,
             additional_contexts,
+            reasoning_effort,
         } = value;
         Self {
             hook_events,
             outcome: HookRuntimeOutcome {
                 should_stop,
                 additional_contexts,
+                reasoning_effort,
             },
         }
     }
@@ -1034,9 +1040,12 @@ pub(crate) async fn inspect_pending_input(
     turn_context: &Arc<TurnContext>,
     pending_input_item: &TurnInput,
     interrupted: bool,
+    effort_model: Option<&ModelInfo>,
 ) -> HookRuntimeOutcome {
     match pending_input_item {
-        TurnInput::UserInput { content, .. } => {
+        TurnInput::UserInput {
+            content, metadata, ..
+        } => {
             let current_hooks = || {
                 with_environment_hooks(
                     sess,
@@ -1053,7 +1062,32 @@ pub(crate) async fn inspect_pending_input(
                     ..Default::default()
                 };
             }
+            let supported_reasoning_efforts = effort_model
+                .filter(|_| {
+                    metadata.origin.is_user()
+                        && matches!(
+                            turn_context.session_source,
+                            SessionSource::Cli | SessionSource::VSCode | SessionSource::Exec
+                        )
+                        && matches!(
+                            turn_context
+                                .turn_metadata_state
+                                .current_turn_trigger()
+                                .as_deref(),
+                            None | Some("user")
+                        )
+                })
+                .map(|model| {
+                    model
+                        .supported_reasoning_levels
+                        .iter()
+                        .filter(|preset| preset.effort != ReasoningEffort::Persistent)
+                        .map(|preset| preset.effort.clone())
+                        .collect()
+                })
+                .unwrap_or_default();
             let request = UserPromptSubmitRequest {
+                supported_reasoning_efforts,
                 session_id: sess.session_id().into(),
                 turn_id: turn_context.sub_id.clone(),
                 subagent: thread_spawn_subagent_hook_context(sess, turn_context),

@@ -21,6 +21,7 @@ use codex_protocol::models::FunctionCallOutputBody;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::openai_models::InputModality;
 use codex_protocol::openai_models::ModelInfo;
+use codex_protocol::openai_models::ReasoningEffort;
 use codex_protocol::protocol::AdditionalContextKind;
 use codex_protocol::protocol::TurnAbortReason;
 use codex_thread_store::PersistContext;
@@ -33,6 +34,7 @@ use uuid::Uuid;
 #[derive(Debug)]
 pub(crate) struct RecordedInputs {
     pub(super) blocked: bool,
+    pub(super) reasoning_effort: Option<ReasoningEffort>,
     pub(crate) deferred_mail_sequence: Option<u64>,
 }
 
@@ -183,6 +185,10 @@ pub(crate) async fn run_hooks_and_record_input_entries(
     let mut deferred_mail_sequence = None;
     let mut blocked_input = false;
     let mut accepted_user_input = false;
+    let mut reasoning_effort = None;
+    let effort_model = (persist_context == PersistContext::TurnStart
+        && turn_context.effective_reasoning_effort() != Some(ReasoningEffort::Persistent))
+    .then_some(model_info);
     let mut input_error = None;
     for input_item in recordable_inputs(
         sess,
@@ -193,7 +199,7 @@ pub(crate) async fn run_hooks_and_record_input_entries(
     ) {
         let (input_item, additional_context) = input_item?;
         let hook_outcome =
-            inspect_pending_input(sess, turn_context, &input_item, interrupted).await;
+            inspect_pending_input(sess, turn_context, &input_item, interrupted, effort_model).await;
         let realtime_handoff_id = match input_item.as_ref() {
             TurnInput::UserInput { metadata, .. } => metadata.realtime_handoff_id,
             _ => None,
@@ -253,7 +259,12 @@ pub(crate) async fn run_hooks_and_record_input_entries(
             .await
             {
                 Ok(sequence) if is_deferred_mail => deferred_mail_sequence = sequence,
-                Ok(_) => accepted_user_input |= is_user_input,
+                Ok(_) => {
+                    accepted_user_input |= is_user_input;
+                    if reasoning_effort.is_none() && is_user_input {
+                        reasoning_effort = hook_outcome.reasoning_effort;
+                    }
+                }
                 Err(error) => {
                     // The batch has left the queue. Persist its unrelated siblings before failing.
                     input_error.get_or_insert(error);
@@ -275,6 +286,7 @@ pub(crate) async fn run_hooks_and_record_input_entries(
     }
     Ok(RecordedInputs {
         blocked: blocked_input && !accepted_user_input,
+        reasoning_effort,
         deferred_mail_sequence,
     })
 }

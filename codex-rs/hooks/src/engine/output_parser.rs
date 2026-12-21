@@ -53,6 +53,7 @@ pub(crate) struct UserPromptSubmitOutput {
     pub reason: Option<String>,
     pub invalid_block_reason: Option<String>,
     pub additional_context: Option<String>,
+    pub reasoning_effort: Option<codex_protocol::openai_models::ReasoningEffort>,
 }
 
 #[derive(Debug, Clone)]
@@ -330,15 +331,17 @@ pub(crate) fn parse_user_prompt_submit(stdout: &str) -> Option<UserPromptSubmitO
         .filter(|reason| (should_block || explicitly_allowed) && !reason.trim().is_empty());
     let invalid_block_reason =
         (should_block && reason.is_none()).then(|| invalid_block_message("UserPromptSubmit"));
-    let additional_context = wire
+    let (additional_context, reasoning_effort) = wire
         .hook_specific_output
-        .and_then(|output| output.additional_context);
+        .map(|output| (output.additional_context, output.reasoning_effort))
+        .unwrap_or_default();
     Some(UserPromptSubmitOutput {
         universal: UniversalOutput::from(wire.universal),
         should_block: should_block && invalid_block_reason.is_none(),
         reason,
         invalid_block_reason,
         additional_context,
+        reasoning_effort,
     })
 }
 

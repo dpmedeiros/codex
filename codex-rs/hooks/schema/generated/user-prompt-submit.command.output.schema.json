@@ -8,6 +8,11 @@
       ],
       "type": "string"
     },
+    "ReasoningEffort": {
+      "description": "A non-empty reasoning effort value advertised by the model.",
+      "minLength": 1,
+      "type": "string"
+    },
     "UserPromptSubmitHookSpecificOutputWire": {
       "additionalProperties": false,
       "properties": {
@@ -18,6 +23,15 @@
         "hookEventName": {
           "const": "UserPromptSubmit",
           "type": "string"
+        },
+        "reasoningEffort": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ReasoningEffort"
+            }
+          ],
+          "default": null,
+          "description": "Conocidex extension: an advertised effort for the accepted opening prompt."
         }
       },
       "required": [
