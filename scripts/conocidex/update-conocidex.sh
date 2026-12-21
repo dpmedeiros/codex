@@ -18,11 +18,12 @@ releases="$state/releases"
 origin_url=https://github.com/dpmedeiros/codex.git
 upstream_url=https://github.com/openai/codex.git
 branches=(
-    downstream/01-execution-outcomes
-    downstream/02-human-approval
-    downstream/03-agent-dispatch
-    downstream/04-skill-lifecycle
-    downstream/05-guide-delivery
+    [1]=downstream/01-execution-outcomes
+    [2]=downstream/02-human-approval
+    [3]=downstream/03-agent-dispatch
+    [4]=downstream/04-skill-lifecycle
+    [5]=downstream/05-guide-delivery
+    [9]=downstream/06-plugin-agent-roles
 )
 active="$install_dir/conocidex"
 previous="$install_dir/conocidex.previous"
@@ -175,10 +176,9 @@ repo_git merge-base --is-ancestor "$old_main" "$new_main" \
     || die "Fork main diverged from upstream. Resolve it before a scheduled update."
 
 declare -A old_heads new_heads merged_heads
-for index in "${!branches[@]}"; do
-    branch=${branches[$index]}
+for pr in "${!branches[@]}"; do
+    branch=${branches[$pr]}
     old_heads[$branch]=$(repo_git rev-parse "refs/remotes/origin/$branch")
-    pr=$((index + 1))
     record=$(gh api "repos/dpmedeiros/codex/pulls/$pr" \
         --jq '[.state, .base.ref, .base.sha, .head.repo.full_name, .head.ref, .head.sha] | @tsv')
     wanted=$(printf 'open\tmain\t%s\tdpmedeiros/codex\t%s\t%s' "$old_main" "$branch" "${old_heads[$branch]}")
@@ -215,7 +215,7 @@ for revision in "${revisions[@]}"; do
     merged_heads[$branch]=${parents[1]}
     merge_branches[$revision]=$branch
 done
-(( ${#merged_heads[@]} == ${#branches[@]} )) || die "The previous integration did not record all five PRs."
+(( ${#merged_heads[@]} == ${#branches[@]} )) || die "The previous integration did not record every configured PR."
 
 if [[ -e "$checkout" || -L "$checkout" ]]; then
     [[ -d "$checkout" && ! -L "$checkout" ]] \

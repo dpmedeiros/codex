@@ -12,6 +12,7 @@ branches=(
     downstream/03-agent-dispatch
     downstream/04-skill-lifecycle
     downstream/05-guide-delivery
+    downstream/06-plugin-agent-roles
 )
 
 author_git() {
@@ -124,12 +125,13 @@ STUB
 #!/usr/bin/env bash
 set -euo pipefail
 refs=(unused downstream/01-execution-outcomes downstream/02-human-approval downstream/03-agent-dispatch
-      downstream/04-skill-lifecycle downstream/05-guide-delivery)
+      downstream/04-skill-lifecycle downstream/05-guide-delivery
+      [9]=downstream/06-plugin-agent-roles)
 case "$2" in
     repos/dpmedeiros/codex)
         printf 'main\n'
         ;;
-    repos/dpmedeiros/codex/pulls/[1-5])
+    repos/dpmedeiros/codex/pulls/[1-5]|repos/dpmedeiros/codex/pulls/9)
         index=${2##*/}
         branch=${refs[$index]}
         base=$("$REAL_GIT" --git-dir="$FIXTURE/origin.git" rev-parse refs/heads/main)
@@ -211,8 +213,8 @@ test -x "$(dirname "$2")/codex-code-mode-host"
 test "$(cat "$checkout/upstream.txt")" = "upstream moved"
 test "$(cat "$checkout/shared.txt")" = "$(printf 'first\nsecond')"
 test "$(cat "$checkout/branding.txt")" = "$(printf 'upstream branding\nConocidex local change')"
-test "$(git -C "$checkout" rev-list --first-parent --merges --count origin/main..HEAD)" = 5
-for number in 1 2 3 4 5; do
+test "$(git -C "$checkout" rev-list --first-parent --merges --count origin/main..HEAD)" = 6
+for number in 1 2 3 4 5 6; do
     test "$(cat "$checkout/feature-$number.txt")" = "feature $number"
 done
 git -C "$checkout" rev-parse HEAD > "$FIXTURE/verification-called"
@@ -259,7 +261,7 @@ test "$(snapshot_fork)" = "$initial_refs"
 test ! -e "$fixture/unexpected-push"
 test "$(cat "$fixture/install/conocidex")" = "keep prior executable"
 test ! -e "$fixture/state/notifications/$notify_invocation"
-printf 'PASS: prepare rebased all five branches, reused the recorded conflict resolution and preserved Conocidex commits.\n'
+printf 'PASS: prepare rebased all six branches, reused the recorded conflict resolution and preserved Conocidex commits.\n'
 
 # A failing build gate must leave the active installation and GitHub refs alone.
 printf -v notify_invocation '%032x' 2
@@ -319,7 +321,7 @@ grep -Fxq -- '--atomic' "$fixture/push-arguments"
 grep -Fxq -- "--force-with-lease=refs/heads/main:$old_main" "$fixture/push-arguments"
 grep -Fxq -- "--force-with-lease=refs/heads/conocidex:$old_integration" "$fixture/push-arguments"
 grep -Fxq -- "--force-with-lease=$first_ref:$expected_first" "$fixture/push-arguments"
-test "$(grep -c '^--force-with-lease=' "$fixture/push-arguments")" = 7
+test "$(grep -c '^--force-with-lease=' "$fixture/push-arguments")" = 8
 test "$(origin_git rev-parse unrelated)" = "$old_main"
 new_main=$(git --git-dir="$fixture/upstream.git" rev-parse main)
 test "$(origin_git rev-parse main)" = "$new_main"
@@ -336,7 +338,7 @@ grep -Fxq "Installed $fixture/install/conocidex from $(origin_git rev-parse cono
 notification_checkpoint complete "$(origin_git rev-parse conocidex)"
 test "$(readlink -- "$fixture/install/conocidex.previous")" = "$old_bundle/conocidex"
 published_refs=$(snapshot_fork)
-printf 'PASS: atomic publication changed only the seven leased refs, installed the tested bundle and preserved rollback.\n'
+printf 'PASS: atomic publication changed only the eight leased refs, installed the tested bundle and preserved rollback.\n'
 
 rm -- "$fixture/build-called" "$fixture/verification-called" "$fixture/push-arguments"
 printf 'new upstream conflict\n' > "$fixture/author/shared.txt"
