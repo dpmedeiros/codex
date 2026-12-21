@@ -67,6 +67,8 @@ use url::Url;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(10);
 const REMOTE_APP_SERVER_MAX_WEBSOCKET_MESSAGE_SIZE: usize = 128 << 20;
+// The local daemon can return a complete signed-in plugin catalog in one message.
+const UNIX_SOCKET_MAX_WEBSOCKET_MESSAGE_SIZE: usize = 256 << 20;
 // Tungstenite still needs an HTTP request URI for the WebSocket handshake;
 // the bytes travel over the Unix socket, not TCP.
 const UDS_WEBSOCKET_HANDSHAKE_URL: &str = "ws://localhost/rpc";
@@ -218,14 +220,26 @@ impl RemoteAppServerClient {
             } => {
                 let (endpoint, stream) =
                     connect_websocket_endpoint(websocket_url, auth_token).await?;
-                Self::connect_with_stream(channel_capacity, endpoint, stream, initialize_params)
-                    .await
+                Self::connect_with_stream(
+                    channel_capacity,
+                    endpoint,
+                    stream,
+                    initialize_params,
+                    REMOTE_APP_SERVER_MAX_WEBSOCKET_MESSAGE_SIZE,
+                )
+                .await
             }
             RemoteAppServerEndpoint::UnixSocket { socket_path } => {
                 let (endpoint, stream) =
                     connect_unix_socket_endpoint(socket_path, peer_policy).await?;
-                Self::connect_with_stream(channel_capacity, endpoint, stream, initialize_params)
-                    .await
+                Self::connect_with_stream(
+                    channel_capacity,
+                    endpoint,
+                    stream,
+                    initialize_params,
+                    UNIX_SOCKET_MAX_WEBSOCKET_MESSAGE_SIZE,
+                )
+                .await
             }
         }
     }
@@ -251,12 +265,12 @@ impl RemoteAppServerClient {
         endpoint: String,
         stream: WebSocketHandshake<S>,
         initialize_params: InitializeParams,
+        max_websocket_message_size: usize,
     ) -> IoResult<Self>
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
-        let mut stream =
-            RemoteWebSocket::from_handshake(stream, REMOTE_APP_SERVER_MAX_WEBSOCKET_MESSAGE_SIZE)?;
+        let mut stream = RemoteWebSocket::from_handshake(stream, max_websocket_message_size)?;
         // Notifications can arrive before the initialize response. Keep their
         // queue positions and coalesce progress across the handshake.
         let (event_tx, event_rx) = event_queue::channel(channel_capacity);
@@ -787,7 +801,7 @@ async fn connect_websocket_endpoint(
     }
 
     ensure_rustls_crypto_provider();
-    let websocket_config = remote_websocket_config();
+    let websocket_config = remote_websocket_config(REMOTE_APP_SERVER_MAX_WEBSOCKET_MESSAGE_SIZE);
     let stream = timeout(
         CONNECT_TIMEOUT,
         connect_async_with_config(
@@ -841,7 +855,7 @@ async fn connect_unix_socket_endpoint(
         #[cfg(windows)]
         SocketPeerPolicy::NonElevatedCurrentUser => stream.ensure_non_elevated_peer()?,
     }
-    let websocket_config = remote_websocket_config();
+    let websocket_config = remote_websocket_config(UNIX_SOCKET_MAX_WEBSOCKET_MESSAGE_SIZE);
     let stream = timeout(
         CONNECT_TIMEOUT,
         client_async_with_config(request, stream, Some(websocket_config)),
@@ -871,10 +885,10 @@ fn websocket_request(url: &str) -> Result<Request, TungsteniteError> {
     Ok(request)
 }
 
-fn remote_websocket_config() -> WebSocketConfig {
+fn remote_websocket_config(max_message_size: usize) -> WebSocketConfig {
     WebSocketConfig::default()
-        .max_frame_size(Some(REMOTE_APP_SERVER_MAX_WEBSOCKET_MESSAGE_SIZE))
-        .max_message_size(Some(REMOTE_APP_SERVER_MAX_WEBSOCKET_MESSAGE_SIZE))
+        .max_frame_size(Some(max_message_size))
+        .max_message_size(Some(max_message_size))
 }
 
 async fn initialize_remote_connection<S>(
