@@ -1815,6 +1815,8 @@ impl EventMsg {
 #[serde(rename_all = "snake_case")]
 pub enum HookEventName {
     PreToolUse,
+    PreSkillUse,
+    PostSkillUse,
     PermissionRequest,
     PostToolUse,
     PreCompact,

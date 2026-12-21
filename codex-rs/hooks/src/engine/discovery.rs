@@ -691,6 +691,21 @@ fn append_matcher_groups(
             }
         };
         for (handler_index, handler) in group.hooks.iter().cloned().enumerate() {
+            if matches!(
+                event_name,
+                HookEventName::PreSkillUse | HookEventName::PostSkillUse
+            ) && !matches!(handler, HookHandlerConfig::Command { r#async: false, .. })
+            {
+                source.record_load_failure(
+                    format!(
+                        "{} requires a synchronous command hook in {}",
+                        hook_event_name_label(event_name),
+                        source.path.display()
+                    ),
+                    warnings,
+                );
+                continue;
+            }
             let on_failure = match &handler {
                 HookHandlerConfig::Command { on_failure, .. }
                 | HookHandlerConfig::McpTool { on_failure, .. } => *on_failure,
@@ -700,6 +715,7 @@ fn append_matcher_groups(
                 && (matches!(
                     event_name,
                     HookEventName::SessionEnd
+                        | HookEventName::PostSkillUse
                         | HookEventName::PreModelRequest
                         | HookEventName::PostModelRequest
                 ) || matches!(handler, HookHandlerConfig::Command { r#async: true, .. }))
