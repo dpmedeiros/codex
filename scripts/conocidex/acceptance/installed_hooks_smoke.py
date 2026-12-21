@@ -14,7 +14,6 @@ from unittest.mock import patch
 from runtime_fixture import App, call, start_thread, stream, text_input
 
 MARKET = "agent-plugin-marketplace"
-VERSIONS = {"engineering-writing": "0.5.16", "independent-implementation": "0.2.44"}
 HOOK_TYPES = {"engineering-writing": "sessionStart", "independent-implementation": "preToolUse"}
 START = "Synthetic fresh thread writing reminder."
 AFTER = "Synthetic writing reminder after manual compaction."
@@ -86,9 +85,10 @@ def provider():
             worker.join()
 
 
-def prepare_packages(installed_root, home):
+def prepare_packages(installed_root, home, independent_version):
+    versions = {"engineering-writing": "0.5.16", "independent-implementation": independent_version or "0.2.44"}
     definitions = {}
-    for name, version in VERSIONS.items():
+    for name, version in versions.items():
         original = installed_root / MARKET / name / version
         destination = home / "plugins" / "cache" / MARKET / name / version
         shutil.copytree(original, destination, ignore=shutil.ignore_patterns(".git", "__pycache__"))
@@ -178,20 +178,20 @@ stream_max_retries = 0
 [analytics]
 enabled = false
 '''
-    for name in VERSIONS:
+    for name in HOOK_TYPES:
         settings += f'\n[plugins."{name}@{MARKET}"]\nenabled = true\n'
     if entries:
         settings += trust_config(entries)
     filename.write_text(settings, encoding="utf-8")
 
 
-def run_smoke(binary, installed_root):
+def run_smoke(binary, installed_root, independent_version):
     with tempfile.TemporaryDirectory(prefix="codex-installed-hooks-") as temp, provider() as server:
         parent = Path(temp)
         scratch = parent / "scratch"
         scratch.mkdir()
         home = parent / "profile"
-        definitions = prepare_packages(installed_root, home)
+        definitions = prepare_packages(installed_root, home, independent_version)
         config = home / "config.toml"
         shim = scratch / "javap"
         shim.write_text("#!/bin/sh\nprintf 'unexpected execution\\n' > javap-ran\n", encoding="utf-8")
@@ -230,5 +230,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary")
     parser.add_argument("installed_root", type=Path)
+    parser.add_argument("--independent-version", default="")
     args = parser.parse_args()
-    run_smoke(str(Path(args.binary).resolve(strict=True)), args.installed_root)
+    run_smoke(str(Path(args.binary).resolve(strict=True)), args.installed_root, args.independent_version)

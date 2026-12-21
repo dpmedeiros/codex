@@ -29,8 +29,23 @@ runtime_parity() {
         python3 "$acceptance/ordinary_runtime_test.py" -v
 }
 
+latest_acceptance_version() {
+    local root="$1" package version
+    local versions=()
+    for package in "$root"/*; do
+        version=${package##*/}
+        if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && -f "$package/$suite_entry" ]]; then
+            versions+=("$version")
+        fi
+    done
+    if (( ${#versions[@]} > 0 )); then
+        printf '%s\n' "${versions[@]}" | sort -V | tail -n 1
+    fi
+}
+
 installed_hooks() {
-    PYTHONPATH="$runtime_tests" python3 "$acceptance/installed_hooks_smoke.py" "$1" "$plugin_cache"
+    PYTHONPATH="$runtime_tests" python3 "$acceptance/installed_hooks_smoke.py" "$1" "$plugin_cache" \
+        --independent-version "$cached_version"
 }
 
 if (( $# < 2 || $# > 3 )); then
@@ -54,6 +69,26 @@ acceptance="${CONOCIDEX_ACCEPTANCE_DIR:-$script_dir/acceptance}"
 plugin_cache="${CONOCIDEX_PLUGIN_CACHE:-}"
 unset PYTHONOPTIMIZE PYTHONPATH CODEX_DISPATCH_CONTROL
 export PYTHONDONTWRITEBYTECODE=1
+
+suite_entry=evals/conocidex/run.py
+suite_package=
+if [[ -v CONOCIDEX_INDEPENDENT_IMPLEMENTATION_PACKAGE ]]; then
+    suite_package=$CONOCIDEX_INDEPENDENT_IMPLEMENTATION_PACKAGE
+    if [[ "$suite_package" != /* || ! -f "$suite_package/$suite_entry" ]]; then
+        printf 'CONOCIDEX_INDEPENDENT_IMPLEMENTATION_PACKAGE must be an absolute directory containing %s: %s\n' \
+            "$suite_entry" "$suite_package" >&2
+        exit 1
+    fi
+fi
+
+cached_version=
+if [[ -n "$plugin_cache" ]]; then
+    independent_cache="$plugin_cache/agent-plugin-marketplace/independent-implementation"
+    cached_version=$(latest_acceptance_version "$independent_cache")
+    if [[ -z "$suite_package" && -n "$cached_version" ]]; then
+        suite_package=$(realpath -e -- "$independent_cache/$cached_version")
+    fi
+fi
 
 smoke_home=$(mktemp -d)
 trap 'rm -rf -- "$smoke_home"' EXIT
@@ -97,5 +132,13 @@ if [[ -n "$plugin_cache" ]]; then
     installed_hooks "$candidate"
 else
     printf '\nSkipped installed-plugin smoke. Set CONOCIDEX_PLUGIN_CACHE to check the installed plugin packages.\n'
+fi
+
+if [[ -n "$suite_package" ]]; then
+    printf '\nIndependent Implementation hook acceptance suite (%s)\n' "$suite_package"
+    python3 -B "$suite_package/$suite_entry" "$candidate" "$runtime_tests"
+else
+    printf '\nSkipped Independent Implementation hook acceptance suite. No package containing %s was selected.\n' \
+        "$suite_entry"
 fi
 printf '\nExecutable regression gate passed for %s\n' "$candidate"
