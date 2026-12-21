@@ -545,6 +545,7 @@ mod tests {
                 command: "python3 compact_hook.py".to_string(),
                 r#async: false,
                 env: std::collections::HashMap::new(),
+                guide_requirements: Vec::new(),
             },
         }
     }

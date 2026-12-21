@@ -641,6 +641,7 @@ mod tests {
                 command: "python3 post_tool_use_hook.py".to_string(),
                 r#async,
                 env: std::collections::HashMap::new(),
+                guide_requirements: Vec::new(),
             },
         }
     }

@@ -338,6 +338,7 @@ async fn run_remote_compaction_request_v2(
                 },
                 responses_metadata,
                 &trace,
+                /*guide_input_check*/ None,
             );
             let stream = tokio::select! {
                 biased;
@@ -377,6 +378,7 @@ async fn run_remote_compaction_request_v2(
             },
             responses_metadata,
             &trace,
+            /*guide_input_check*/ None,
         );
         let result = match request
             .open(
@@ -1094,6 +1096,7 @@ mod tests {
             interrupt: None,
             consumer_dropped: CancellationToken::new(),
             settlement_started: Default::default(),
+            guide_input_proof: None,
         }
     }
 
