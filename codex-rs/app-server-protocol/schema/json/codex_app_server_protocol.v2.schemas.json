@@ -10636,6 +10636,8 @@
         "preModelRequest",
         "postModelRequest",
         "preToolUse",
+        "preSkillUse",
+        "postSkillUse",
         "permissionRequest",
         "postToolUse",
         "preCompact",
@@ -11958,6 +11960,13 @@
           },
           "type": "array"
         },
+        "PostSkillUse": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/ConfiguredHookMatcherGroup"
+          },
+          "type": "array"
+        },
         "PostToolUse": {
           "items": {
             "$ref": "#/definitions/ConfiguredHookMatcherGroup"
@@ -11971,6 +11980,13 @@
           "type": "array"
         },
         "PreModelRequest": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/ConfiguredHookMatcherGroup"
+          },
+          "type": "array"
+        },
+        "PreSkillUse": {
           "default": [],
           "items": {
             "$ref": "#/definitions/ConfiguredHookMatcherGroup"

@@ -281,7 +281,9 @@ async fn run(engine: &ClaudeHooksEngine, event: HookEventName) -> (bool, Vec<Hoo
                 outcome.hook_events,
             )
         }
-        HookEventName::SessionEnd
+        HookEventName::PreSkillUse
+        | HookEventName::PostSkillUse
+        | HookEventName::SessionEnd
         | HookEventName::PreModelRequest
         | HookEventName::PostModelRequest => {
             unreachable!("event does not support blocking MCP hooks")
