@@ -1,6 +1,7 @@
 pub(crate) mod apply_patch;
 pub(crate) mod apply_patch_spec;
 mod config;
+pub(crate) mod conocidex_runtime_identity;
 mod current_time;
 mod dynamic;
 mod environment_info;

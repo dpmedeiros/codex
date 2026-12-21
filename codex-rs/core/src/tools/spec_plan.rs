@@ -1609,6 +1609,10 @@ fn add_core_utility_tools(
     registry: &mut ToolRegistry,
     id_only_context: bool,
 ) {
+    registry.add_with_exposure(
+        crate::tools::handlers::conocidex_runtime_identity::ConocidexRuntimeIdentity,
+        ToolExposure::Direct,
+    );
     let turn_context = context.turn_context;
     let features = turn_context.config.features.get();
     let environment_mode = tool_environment_mode(context.environments);
