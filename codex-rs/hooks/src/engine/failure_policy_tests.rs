@@ -147,6 +147,7 @@ async fn run(engine: &ClaudeHooksEngine, event: HookEventName) -> (bool, Vec<Hoo
                     tool_target_is_remote: None,
                     tool_input: json!({"command": "echo hello"}),
                     tool_response: json!("hello"),
+                    execution: None,
                 })
                 .await;
             assert_eq!(outcome.should_block, outcome.feedback_message.is_some());

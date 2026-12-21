@@ -71,6 +71,7 @@ mod tests {
                             status_message: None,
                             on_failure: None,
                             include_workspace_roots: false,
+                            input_version: None,
                             additional_context_limit: None,
                         },
                     ],

@@ -149,6 +149,7 @@ pub(crate) async fn execute_handlers_with_metadata<T: 'static>(
         turn_id,
         metadata,
         parse,
+        /*versioned_input*/ None,
         |_| {},
     )
     .await
@@ -167,6 +168,7 @@ pub(crate) async fn execute_handlers_with_progress<T: 'static>(
     + Send
     + Sync
     + 'static,
+    versioned_input: Option<&Value>,
     mut on_completed: impl FnMut(&HookCompletedEvent) + Send,
 ) -> Vec<ParsedHandler<T>> {
     let mut executor_handlers = Vec::new();
@@ -179,8 +181,13 @@ pub(crate) async fn execute_handlers_with_progress<T: 'static>(
             executor_handlers.push(handler);
             continue;
         }
+        let scoped_input = if handler.uses_versioned_input() {
+            versioned_input.unwrap_or(input)
+        } else {
+            input
+        };
         let event_input = handler.event_input(
-            input,
+            scoped_input,
             engine.command_runtime.environment_executor.as_deref(),
         );
         if handler.execution_mode() == HookExecutionMode::Async {
@@ -484,6 +491,7 @@ mod tests {
                 command: command.to_string(),
                 r#async: false,
                 env: std::collections::HashMap::new(),
+                input_version: None,
             },
         }
     }

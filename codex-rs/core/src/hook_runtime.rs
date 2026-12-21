@@ -406,6 +406,7 @@ pub(crate) async fn run_post_tool_use_hooks(
         parent_tool_use_id: payload.parent_tool_use_id,
         tool_input: payload.tool_input,
         tool_response: payload.tool_response,
+        execution: payload.execution,
     };
     let preview_runs = hooks.preview_post_tool_use(&request);
     emit_hook_started_events(sess, turn_context, preview_runs).await;

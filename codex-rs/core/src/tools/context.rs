@@ -11,6 +11,7 @@ use codex_extension_api::ToolCallOutcome;
 use codex_features::Feature;
 use codex_features::Features;
 use codex_protocol::ResponseItemId;
+use codex_protocol::hooks::BashExecutionOutcome;
 use codex_protocol::mcp::CallToolResult;
 use codex_protocol::models::FunctionCallOutputBody;
 use codex_protocol::models::FunctionCallOutputContentItem;
@@ -506,6 +507,8 @@ pub struct ExecCommandToolOutput {
     pub exit_code: Option<i32>,
     pub original_token_count: Option<usize>,
     pub hook_command: Option<String>,
+    /// Evidence describing retained output before the hook's presentation limit.
+    pub(crate) hook_execution: Option<BashExecutionOutcome>,
     /// Effective execution cwd retained for PostToolUse, independent of the collecting
     /// turn. Hook dispatch retains the host fallback for remote tools' local hooks.
     pub tool_cwd: Option<PathUri>,
@@ -561,6 +564,17 @@ impl ToolOutput for ExecCommandToolOutput {
         Some(JsonValue::String(
             self.truncated_output_with_policy(self.model_output_policy()),
         ))
+    }
+
+    fn post_tool_use_execution(&self) -> Option<BashExecutionOutcome> {
+        let mut execution = self.hook_execution?;
+        let response_truncated =
+            self.raw_output.text.len() > self.model_output_policy().byte_budget();
+        execution.response_truncated = Some(response_truncated);
+        if response_truncated {
+            execution.complete = Some(false);
+        }
+        Some(execution)
     }
 
     fn code_mode_result(&self, _payload: &ToolPayload) -> CodeModeToolResult {

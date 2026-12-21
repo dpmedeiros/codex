@@ -95,6 +95,7 @@ async fn post_tool_use_payload_uses_patch_input_and_tool_output() {
             parent_tool_use_id: None,
             tool_input: json!({ "command": patch }),
             tool_response: json!("Success. Updated files."),
+            execution: None,
         })
     );
 }
