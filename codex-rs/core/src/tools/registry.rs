@@ -69,7 +69,11 @@ pub(crate) type ToolTelemetryTags = Vec<(&'static str, String)>;
 pub use codex_tools::ToolExecutor;
 pub use codex_tools::ToolExposure;
 
-pub(crate) const RESERVED_EXTERNAL_TOOL_NAMES: &[&str] = &["exec_command", "shell_command"];
+pub(crate) const RESERVED_EXTERNAL_TOOL_NAMES: &[&str] = &[
+    "exec_command",
+    "shell_command",
+    super::handlers::conocidex_runtime_identity::TOOL_NAME,
+];
 
 /// Typed runtime contract for locally executed tools.
 ///
