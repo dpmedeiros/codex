@@ -84,7 +84,7 @@ printf '\nCandidate approval, dispatch, skill lifecycle and guide delivery\n'
         test_native_approval_protection \
         test_agent_dispatch_candidate \
         test_pre_skill_use test_post_skill_use \
-        test_guide_evidence test_guide_evidence_trust
+        test_guide_evidence test_guide_evidence_trust test_prompt_effort
 )
 
 printf '\nIndependent candidate acceptance checks\n'

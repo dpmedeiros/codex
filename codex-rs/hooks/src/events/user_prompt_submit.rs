@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use codex_protocol::ThreadId;
+use codex_protocol::openai_models::ReasoningEffort;
 use codex_protocol::protocol::HookCompletedEvent;
 use codex_protocol::protocol::HookEventName;
 use codex_protocol::protocol::HookOutputEntry;
@@ -30,6 +31,7 @@ pub struct UserPromptSubmitRequest {
     pub model: String,
     pub permission_mode: String,
     pub prompt: String,
+    pub supported_reasoning_efforts: Vec<ReasoningEffort>,
 }
 
 #[derive(Debug)]
@@ -38,6 +40,7 @@ pub struct UserPromptSubmitOutcome {
     pub should_stop: bool,
     pub stop_reason: Option<String>,
     pub additional_contexts: Vec<crate::HookContext>,
+    pub reasoning_effort: Option<ReasoningEffort>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -45,6 +48,7 @@ struct UserPromptSubmitHandlerData {
     should_stop: bool,
     stop_reason: Option<String>,
     additional_contexts_for_model: Vec<AdditionalContext>,
+    reasoning_effort: Option<ReasoningEffort>,
 }
 
 pub(crate) fn preview(
@@ -76,6 +80,7 @@ pub(crate) async fn run(
             should_stop: false,
             stop_reason: None,
             additional_contexts: Vec::new(),
+            reasoning_effort: None,
         };
     }
 
@@ -91,6 +96,7 @@ pub(crate) async fn run(
         model: request.model.clone(),
         permission_mode: request.permission_mode.clone(),
         prompt: request.prompt.clone(),
+        supported_reasoning_efforts: request.supported_reasoning_efforts.clone(),
     }) {
         Ok(input) => input,
         Err(error) => {
@@ -127,11 +133,22 @@ pub(crate) async fn run(
         .maybe_spill_additional_contexts(additional_contexts)
         .await;
 
+    // Dispatch results are in declaration order. A blocked prompt never selects effort.
+    let reasoning_effort = if should_stop {
+        None
+    } else {
+        results
+            .iter()
+            .filter_map(|result| result.data.reasoning_effort.as_ref())
+            .find(|effort| request.supported_reasoning_efforts.contains(effort))
+            .cloned()
+    };
     UserPromptSubmitOutcome {
         hook_events: results.into_iter().map(|result| result.completed).collect(),
         should_stop,
         stop_reason,
         additional_contexts,
+        reasoning_effort,
     }
 }
 
@@ -144,6 +161,7 @@ fn parse_completed(
     let mut status = HookRunStatus::Completed;
     let mut should_stop = false;
     let mut stop_reason = None;
+    let mut reasoning_effort = None;
     let mut additional_contexts_for_model = Vec::new();
 
     match run_result.error.as_deref() {
@@ -181,6 +199,7 @@ fn parse_completed(
                     }
                     let _ = parsed.universal.suppress_output;
                     if handler.can_apply_control_effects() {
+                        reasoning_effort = parsed.reasoning_effort;
                         if !parsed.universal.continue_processing {
                             status = HookRunStatus::Stopped;
                             should_stop = true;
@@ -276,6 +295,11 @@ fn parse_completed(
             should_stop,
             stop_reason,
             additional_contexts_for_model,
+            reasoning_effort: if status == HookRunStatus::Completed {
+                reasoning_effort
+            } else {
+                None
+            },
         },
         completion_order: 0,
     }
@@ -288,6 +312,7 @@ fn serialization_failure_outcome(hook_events: Vec<HookCompletedEvent>) -> UserPr
         should_stop: stop_reason.is_some(),
         stop_reason,
         additional_contexts: Vec::new(),
+        reasoning_effort: None,
     }
 }
 
@@ -327,6 +352,7 @@ mod tests {
                 parsed.data,
                 UserPromptSubmitHandlerData {
                     should_stop: false,
+                    reasoning_effort: None,
                     stop_reason: None,
                     additional_contexts_for_model: Vec::new(),
                 }
@@ -359,6 +385,7 @@ mod tests {
             parsed.data,
             UserPromptSubmitHandlerData {
                 should_stop: true,
+                reasoning_effort: None,
                 stop_reason: Some("pause".to_string()),
                 additional_contexts_for_model: vec![AdditionalContext {
                     context: crate::HookContext::harness("do not inject".to_string()),
@@ -398,6 +425,7 @@ mod tests {
             parsed.data,
             UserPromptSubmitHandlerData {
                 should_stop: true,
+                reasoning_effort: None,
                 stop_reason: Some("slow down".to_string()),
                 additional_contexts_for_model: vec![AdditionalContext {
                     context: crate::HookContext::harness("do not inject".to_string()),
@@ -434,6 +462,7 @@ mod tests {
             parsed.data,
             UserPromptSubmitHandlerData {
                 should_stop: false,
+                reasoning_effort: None,
                 stop_reason: None,
                 additional_contexts_for_model: Vec::new(),
             }
@@ -476,6 +505,7 @@ mod tests {
             parsed.data,
             UserPromptSubmitHandlerData {
                 should_stop: true,
+                reasoning_effort: None,
                 stop_reason: Some("blocked by policy".to_string()),
                 additional_contexts_for_model: Vec::new(),
             }

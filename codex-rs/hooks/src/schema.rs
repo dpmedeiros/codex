@@ -479,6 +479,9 @@ pub(crate) struct UserPromptSubmitHookSpecificOutputWire {
     pub hook_event_name: HookEventNameWire,
     #[serde(default)]
     pub additional_context: Option<String>,
+    /// Conocidex extension: an advertised effort for the accepted opening prompt.
+    #[serde(default)]
+    pub reasoning_effort: Option<codex_protocol::openai_models::ReasoningEffort>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -613,6 +616,9 @@ pub(crate) struct UserPromptSubmitCommandInput {
     #[schemars(schema_with = "permission_mode_schema")]
     pub permission_mode: String,
     pub prompt: String,
+    /// Present only for opening prompts where a hook may select the turn's effort.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub supported_reasoning_efforts: Vec<codex_protocol::openai_models::ReasoningEffort>,
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
