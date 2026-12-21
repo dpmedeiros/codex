@@ -35,6 +35,9 @@ use codex_otel::EXEC_COMMAND_INITIAL_OUTPUT_COLLECTION_COUNT_METRIC;
 use codex_otel::EXEC_COMMAND_INITIAL_OUTPUT_COLLECTION_TOTAL_METRIC;
 use codex_otel::SessionTelemetry;
 use codex_otel::TOOL_CALL_UNIFIED_EXEC_METRIC;
+use codex_protocol::hooks::BashExecutionFailure;
+use codex_protocol::hooks::BashExecutionOutcome;
+use codex_protocol::hooks::BashExecutionState;
 use codex_protocol::models::ResponseInputItem;
 use codex_tools::JsonSchema;
 use codex_tools::ToolName;
@@ -259,6 +262,7 @@ impl ExecCommandHandler {
                     raw_output: CapturedStream {
                         text: output.content,
                         omitted_bytes: 0,
+                        lossy_utf8: false,
                     },
                     truncation_policy: step_context.settings.model_info.truncation_policy.into(),
                     max_output_tokens,
@@ -266,6 +270,7 @@ impl ExecCommandHandler {
                     exit_code: None,
                     original_token_count: None,
                     hook_command: Some(output.patch),
+                    hook_execution: None,
                     tool_cwd: Some(output.cwd),
                 },
             }));
@@ -328,6 +333,19 @@ impl ExecCommandHandler {
                 ..
             }) => {
                 let output_text = output.aggregated_output.text;
+                let hook_execution = tool_cwd.as_ref().map(|_| BashExecutionOutcome {
+                    state: BashExecutionState::Failed,
+                    exit_code: (output.exit_code != -1).then_some(output.exit_code),
+                    failure: Some(BashExecutionFailure::Sandbox),
+                    collection_truncated: if output_omitted_bytes.is_some() {
+                        Some(true)
+                    } else {
+                        original_token_count.map(|_| false)
+                    },
+                    response_truncated: None,
+                    earlier_output: None,
+                    complete: output_omitted_bytes.map(|_| false),
+                });
                 let original_token_count =
                     original_token_count.unwrap_or_else(|| approx_token_count(&output_text));
                 Ok(boxed_tool_output(ExecCommandToolOutput {
@@ -337,6 +355,7 @@ impl ExecCommandHandler {
                     raw_output: CapturedStream {
                         text: output_text,
                         omitted_bytes: output_omitted_bytes.map_or(0, std::num::NonZeroUsize::get),
+                        lossy_utf8: false,
                     },
                     truncation_policy: step_context.settings.model_info.truncation_policy.into(),
                     max_output_tokens,
@@ -346,6 +365,7 @@ impl ExecCommandHandler {
                     exit_code: Some(output.exit_code),
                     original_token_count: Some(original_token_count),
                     hook_command: Some(hook_command),
+                    hook_execution,
                     tool_cwd,
                 }))
             }

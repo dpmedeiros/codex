@@ -246,6 +246,7 @@ pub(crate) async fn run(
             identify_run(&mut parsed.completed.run, request.lifecycle_id);
             parsed
         },
+        /*versioned_input*/ None,
         on_completed,
     )
     .await;

@@ -94,6 +94,7 @@ fn messaging_result(name: &str, input: Value, success: bool) -> AnyToolResult {
             parent_tool_use_id: None,
             tool_input: input,
             tool_response: json!({}),
+            execution: None,
         }),
     }
 }

@@ -177,6 +177,14 @@ pub enum HookHandlerConfig {
             skip_serializing_if = "std::ops::Not::not"
         )]
         include_workspace_roots: bool,
+        /// Select the versioned PostToolUse input for a command hook.
+        /// Unset and version 1 retain the legacy payload.
+        #[serde(
+            default,
+            rename = "inputVersion",
+            skip_serializing_if = "Option::is_none"
+        )]
+        input_version: Option<u8>,
         /// Approximate token threshold for spilling this hook's `additionalContext` to disk.
         /// Unset uses 2,500 tokens; `0` disables spilling for this hook. The threshold is
         /// evaluated against the original context; a spilled preview also includes recovery
@@ -229,6 +237,34 @@ pub enum HookHandlerConfig {
     Prompt {},
     #[serde(rename = "agent")]
     Agent {},
+}
+
+/// Bounded evidence for a collected Bash result, independent of later model-input limits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct BashExecutionOutcome {
+    pub state: BashExecutionState,
+    pub exit_code: Option<i32>,
+    pub failure: Option<BashExecutionFailure>,
+    pub collection_truncated: Option<bool>,
+    pub response_truncated: Option<bool>,
+    pub earlier_output: Option<bool>,
+    pub complete: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BashExecutionState {
+    Exited,
+    Failed,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BashExecutionFailure {
+    NonzeroExit,
+    Sandbox,
+    Timeout,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

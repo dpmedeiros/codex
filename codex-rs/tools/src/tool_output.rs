@@ -1,4 +1,5 @@
 use codex_code_mode::CodeModeToolResult;
+use codex_protocol::hooks::BashExecutionOutcome;
 use codex_protocol::mcp::CallToolResult;
 use codex_protocol::models::AudioReference;
 use codex_protocol::models::FunctionCallOutputBody;
@@ -90,6 +91,11 @@ pub trait ToolOutput: Send {
         None
     }
 
+    /// Structured observations for a collected Bash PostToolUse result.
+    fn post_tool_use_execution(&self) -> Option<BashExecutionOutcome> {
+        None
+    }
+
     /// Returns the script-visible value with its format for Code Mode's output helpers.
     fn code_mode_result(&self, payload: &ToolPayload) -> CodeModeToolResult {
         CodeModeToolResult::from(response_input_to_code_mode_result(
@@ -166,6 +172,10 @@ where
 
     fn post_tool_use_response(&self, call_id: &str, payload: &ToolPayload) -> Option<JsonValue> {
         (**self).post_tool_use_response(call_id, payload)
+    }
+
+    fn post_tool_use_execution(&self) -> Option<BashExecutionOutcome> {
+        (**self).post_tool_use_execution()
     }
 
     fn code_mode_result(&self, payload: &ToolPayload) -> CodeModeToolResult {
