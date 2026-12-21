@@ -8,7 +8,9 @@ use crate::agent::child_config::SpawnConfigOptions;
 use crate::agent::child_config::SpawnConfigVersion;
 use crate::agent::child_config::prepare_agent_spawn_config;
 use crate::agent::helper_daybreak::turn::explicit_program_for_agent;
+use crate::agent::host::AgentRuntimeServices;
 use crate::agent::next_thread_spawn_depth;
+use crate::agent::role::DEFAULT_ROLE_NAME;
 use crate::agent::types::AgentMessage;
 use crate::agent::types::LiveAgent;
 use crate::agent::types::MessageDeliveryMode;
@@ -17,16 +19,18 @@ use crate::agent::types::SpawnAgentOptions;
 use crate::agent::types::SpawnProgramSource;
 use crate::codex_thread::ThreadConfigSnapshot;
 use crate::config::Config;
+use crate::function_tool::FunctionCallError;
+use crate::hook_runtime::run_resolved_spawn_hooks;
 use crate::session::multi_agents::session_usage_hints;
 use crate::session::session::Session;
 use crate::session::step_context::StepContext;
+use crate::tools::context::ToolInvocation;
 use codex_prompts::ResolvedMultiAgentMessages;
 use codex_protocol::AgentPath;
 use codex_protocol::error::CodexErr;
 use codex_protocol::openai_models::ReasoningEffort;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
-use codex_tool_call_id::ToolCallId;
 
 /// Child creation options; omitted overrides retain native MAv2 inheritance and role rules.
 pub struct ThreadCreateRequest {
@@ -95,17 +99,20 @@ pub struct ThreadSpawnResult {
 pub enum ThreadSpawnError {
     #[error("{0}")]
     Preparation(String),
+    #[error("{0}")]
+    Blocked(String),
     #[error(transparent)]
     Backend(#[from] CodexErr),
 }
 
 pub(crate) async fn spawn(
-    session: &Session,
-    step_context: &StepContext,
-    call_id: &ToolCallId,
+    invocation: &ToolInvocation,
     request: ThreadSpawnRequest,
     environment_ids: Option<Vec<String>>,
 ) -> Result<ThreadSpawnResult, ThreadSpawnError> {
+    let session = &invocation.session;
+    let step_context = &invocation.step_context;
+    let call_id = &invocation.call_id;
     let (request, message) = request.into_parts()?;
     let (mut settings, task_name) = prepare(session, step_context, call_id, request).await?;
     if let Some(ids) = environment_ids {
@@ -115,6 +122,21 @@ pub(crate) async fn spawn(
             .map_err(ThreadSpawnError::Preparation)?;
         settings.options.environments = Some(selected);
         settings.config.spawn_environment_ids = Some(ids);
+    }
+    if matches!(session.agent_runtime, AgentRuntimeServices::Controller) {
+        let resolved_profile = settings.source.get_agent_role().or_else(|| {
+            (!matches!(
+                settings.options.fork_mode,
+                Some(SpawnAgentForkMode::FullHistory)
+            ))
+            .then(|| DEFAULT_ROLE_NAME.to_string())
+        });
+        run_resolved_spawn_hooks(invocation, resolved_profile)
+            .await
+            .map_err(|err| match err {
+                FunctionCallError::Blocked(reason) => ThreadSpawnError::Blocked(reason),
+                err => ThreadSpawnError::Preparation(err.to_string()),
+            })?;
     }
     let request = SpawnRequest {
         caller: session.thread_id,

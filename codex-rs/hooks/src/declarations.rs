@@ -73,6 +73,7 @@ mod tests {
                             include_workspace_roots: false,
                             input_version: None,
                             additional_context_limit: None,
+                            input_version: None,
                         },
                     ],
                 }],

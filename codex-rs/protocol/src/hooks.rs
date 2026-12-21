@@ -177,8 +177,7 @@ pub enum HookHandlerConfig {
             skip_serializing_if = "std::ops::Not::not"
         )]
         include_workspace_roots: bool,
-        /// Select the versioned PostToolUse input for a command hook.
-        /// Unset and version 1 retain the legacy payload.
+        /// Select the versioned command hook payload. Unset and version 1 retain legacy input.
         #[serde(
             default,
             rename = "inputVersion",
