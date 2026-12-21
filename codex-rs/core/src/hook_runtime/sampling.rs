@@ -42,6 +42,10 @@ impl SamplingRequest {
         }
     }
 
+    pub(crate) fn next_identity(&self) -> (String, u32) {
+        (self.id.to_string(), self.attempts.saturating_add(1))
+    }
+
     pub(crate) fn open(
         &mut self,
         session: &Arc<Session>,

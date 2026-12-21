@@ -247,6 +247,7 @@ pub(crate) async fn run(
             parsed
         },
         /*versioned_input*/ None,
+        |_, input| input,
         on_completed,
     )
     .await;

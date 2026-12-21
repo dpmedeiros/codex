@@ -2353,6 +2353,7 @@ impl ResponsesHttpExecutor<'_> {
         sampling: SamplingOptions,
         responses_metadata: &CodexResponsesMetadata,
         inference_trace: &InferenceTraceContext,
+        guide_input_check: Option<&codex_hooks::GuideInputCheck>,
     ) -> Result<OpenedModelResponse> {
         let auth_manager = self.client.state.provider.auth_manager();
         let mut auth_recovery = auth_manager
@@ -2513,9 +2514,29 @@ impl ResponsesHttpExecutor<'_> {
                 result_body_destination.as_ref(),
                 &request.input,
             );
+            let eligible_guide_check = if interceptors.is_empty() && options.tool_results.is_empty()
+            {
+                guide_input_check.and_then(|check| {
+                    check
+                        .classify_http_input(&request.input)
+                        .map(|plaintext| (check, plaintext))
+                })
+            } else {
+                None
+            };
+            let mut guide_input_proof = None;
             let http_completed = turn_state.http.start_request();
             let stream_result = client
                 .stream_request_with_observer(request, options, |wire| {
+                    if let Some((check, plaintext)) = eligible_guide_check {
+                        guide_input_proof = check
+                            .observe_http_request(
+                                plaintext,
+                                wire.as_ref(),
+                                uuid::Uuid::new_v4().to_string(),
+                            )
+                            .map(Arc::new);
+                    }
                     inference_trace_attempt.record_started(
                         wire.clone(),
                         self.client
@@ -2537,6 +2558,7 @@ impl ResponsesHttpExecutor<'_> {
                         interceptors,
                         continuation: None,
                         http_completed,
+                        guide_input_proof,
                     });
                 }
                 Err(ApiError::Transport(unauthorized_transport))
@@ -2992,6 +3014,7 @@ impl ModelClientSession {
                 interceptors,
                 continuation: Some(last_response_tx),
                 http_completed: None,
+                guide_input_proof: None,
             };
             self.websocket_session.last_response_rx = Some(last_response_rx);
             return Ok(WebsocketStreamOutcome::Stream(Box::new(stream)));
@@ -3132,6 +3155,7 @@ impl ModelClientSession {
             },
             responses_metadata,
             inference_trace,
+            /*guide_input_check*/ None,
         )
         .await?
         .into_raw_stream()
@@ -3145,6 +3169,7 @@ impl ModelClientSession {
         sampling: SamplingOptions,
         responses_metadata: &CodexResponsesMetadata,
         inference_trace: &InferenceTraceContext,
+        guide_input_check: Option<&codex_hooks::GuideInputCheck>,
     ) -> Result<OpenedModelResponse> {
         let wire_api = self.client.state.provider.info().wire_api;
         match wire_api {
@@ -3184,6 +3209,7 @@ impl ModelClientSession {
                         sampling,
                         responses_metadata,
                         inference_trace,
+                        guide_input_check,
                     )
                     .await
             }
@@ -3379,6 +3405,7 @@ pub(crate) struct OpenedModelResponse {
     interceptors: Vec<Box<dyn codex_extension_api::ModelResponseInterceptor>>,
     continuation: Option<oneshot::Sender<LastResponse>>,
     http_completed: Option<oneshot::Sender<()>>,
+    guide_input_proof: Option<Arc<codex_hooks::GuideInputProof>>,
 }
 
 impl OpenedModelResponse {
@@ -3438,6 +3465,7 @@ impl OpenedModelResponse {
             self.continuation,
             delivery,
         );
+        stream.guide_input_proof = self.guide_input_proof;
         stream.interrupt = interrupt;
         stream.routing_affinity = routing_affinity;
         Ok(stream)
@@ -3636,6 +3664,7 @@ where
     });
 
     SamplingStream {
+        guide_input_proof: None,
         upstream_request_id: request_id,
         routing_affinity: None,
         rx_event,

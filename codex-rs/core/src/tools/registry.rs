@@ -1284,6 +1284,7 @@ pub(crate) async fn apply_pre_tool_use(
         cwd,
         &invocation.environments.hook_ids(),
         context_policy,
+        matches!(invocation.source, ToolCallSource::Direct),
     )
     .or_cancel_tool(&invocation.cancellation_token)
     .await

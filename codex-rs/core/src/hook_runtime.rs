@@ -240,6 +240,7 @@ pub(crate) async fn run_pre_tool_use_hooks(
     tool_cwd: Option<codex_utils_path_uri::PathUri>,
     target_environments: &[&str],
     context_policy: PreToolUseContextPolicy,
+    direct: bool,
 ) -> PreToolUseHookResult {
     let phase = if payload.tool_name.is_native_spawn()
         && matches!(sess.agent_runtime, AgentRuntimeServices::Controller)
@@ -258,6 +259,7 @@ pub(crate) async fn run_pre_tool_use_hooks(
         target_environments,
         context_policy,
         phase,
+        direct,
     )
     .await
 }
@@ -290,6 +292,7 @@ pub(crate) async fn run_resolved_spawn_hooks(
         &invocation.environments.hook_ids(),
         PreToolUseContextPolicy::Publish,
         PreToolUsePhase::ResolvedSpawn(&evidence),
+        /*direct*/ false,
     )
     .or_cancel_tool(&invocation.cancellation_token)
     .await?;
@@ -313,6 +316,7 @@ async fn run_pre_tool_use_hooks_for_phase(
     target_environments: &[&str],
     context_policy: PreToolUseContextPolicy,
     phase: PreToolUsePhase<'_>,
+    direct: bool,
 ) -> PreToolUseHookResult {
     let PreToolUsePayload {
         tool_name,
@@ -349,6 +353,23 @@ async fn run_pre_tool_use_hooks_for_phase(
     let preview_runs = hooks.preview_pre_tool_use_phase(&request, phase);
     emit_hook_started_events(sess, turn_context, preview_runs).await;
 
+    let parsed_paths = if direct
+        && is_patch
+        && parent_tool_use_id.is_none()
+        && tool_target_is_remote == Some(false)
+        && context_policy == PreToolUseContextPolicy::Publish
+    {
+        tool_input
+            .get("command")
+            .and_then(Value::as_str)
+            .and_then(guide_patch_paths)
+    } else {
+        None
+    };
+    let proof = parsed_paths
+        .as_ref()
+        .and(step_context.guide_input_proof.as_deref());
+    let paths = parsed_paths.unwrap_or(Value::Null);
     let PreToolUseOutcome {
         hook_events,
         should_block,
@@ -357,13 +378,15 @@ async fn run_pre_tool_use_hooks_for_phase(
         updated_input,
         human_approval_reason,
     } = hooks
-        .run_pre_tool_use_phase(
+        .run_pre_tool_use_with_guide_evidence(
             request,
             phase,
             turn_context
                 .config
                 .features
                 .enabled(Feature::PreToolUseHumanApproval),
+            proof,
+            &paths,
         )
         .await;
     match context_policy {
@@ -413,6 +436,31 @@ async fn run_pre_tool_use_hooks_for_phase(
             tool_name.name()
         ))
     }
+}
+
+fn guide_patch_paths(patch: &str) -> Option<Value> {
+    use codex_apply_patch::Hunk;
+    let parsed = codex_apply_patch::parse_patch(patch).ok()?;
+    let mut paths = Vec::new();
+    for hunk in parsed.hunks {
+        let mut add_path = |operation, path: std::path::PathBuf| {
+            paths.push(serde_json::json!({"op":operation, "path":path}));
+        };
+        match hunk {
+            Hunk::AddFile { path, .. } => add_path("add", path),
+            Hunk::DeleteFile { path } => add_path("delete", path),
+            Hunk::UpdateFile {
+                path, move_path, ..
+            } => match move_path {
+                Some(destination) => {
+                    add_path("move_from", path);
+                    add_path("move_to", destination);
+                }
+                None => add_path("update", path),
+            },
+        }
+    }
+    (!paths.is_empty()).then_some(Value::Array(paths))
 }
 
 #[allow(deprecated)]

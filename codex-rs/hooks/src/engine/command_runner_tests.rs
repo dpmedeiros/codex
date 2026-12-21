@@ -130,6 +130,7 @@ async fn hook_shell_startup_does_not_stop_on_controlling_terminal() {
             r#async: false,
             env: env.clone(),
             input_version: None,
+            guide_requirements: Vec::new(),
         },
     };
     let (result_sender, _result_receiver) = async_channel::unbounded();
@@ -236,6 +237,7 @@ async fn cmd_shell_runs_quoted_hook_command_path() {
             r#async: false,
             env: env.clone(),
             input_version: None,
+            guide_requirements: Vec::new(),
         },
     };
     let shells = [
@@ -290,6 +292,7 @@ async fn fast_exiting_hook_preserves_stdout_when_stdin_is_not_consumed() {
             r#async: false,
             env: env.clone(),
             input_version: None,
+            guide_requirements: Vec::new(),
         },
     };
     let input_json = format!(r#"{{"padding":"{}"}}"#, "x".repeat(1024 * 1024));
@@ -382,6 +385,7 @@ async fn command_hook_does_not_expose_configured_noise_auth_token() {
             r#async: false,
             env: env.clone(),
             input_version: None,
+            guide_requirements: Vec::new(),
         },
     };
     let (runtime, _result_receiver) = runtime();
@@ -526,6 +530,7 @@ fn write_handler(temp: &TempDir, source: &str) -> ConfiguredHandler {
             r#async: true,
             env: HashMap::new(),
             input_version: None,
+            guide_requirements: Vec::new(),
         },
     }
 }

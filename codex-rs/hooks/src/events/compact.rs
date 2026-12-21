@@ -546,6 +546,7 @@ mod tests {
                 r#async: false,
                 env: std::collections::HashMap::new(),
                 input_version: None,
+                guide_requirements: Vec::new(),
             },
         }
     }

@@ -70,6 +70,7 @@ fn command_hook_hash(
                 include_workspace_roots: false,
                 additional_context_limit,
                 input_version: None,
+                guide_requirements: Vec::new(),
             }],
         },
     };

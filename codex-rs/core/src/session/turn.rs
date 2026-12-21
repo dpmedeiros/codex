@@ -3404,6 +3404,23 @@ async fn try_run_sampling_request(
     let interrupt_at_boundary = SamplingInterrupt::enabled(&turn_context);
     let wait_for_output = audio_recovery.wait_for_output();
     let mut stream_request = async |prompt: Arc<Prompt>| {
+        let guide_input_check = if !turn_context.session_source.is_non_root_agent()
+            && !sess.is_hosted_worker()
+            && let Some(instructions) = turn_context.developer_instructions.as_deref()
+        {
+            let (request_id, attempt) = sampling_request.next_identity();
+            codex_hooks::GuideInputCheck::prepare(
+                sess.hooks().guide_requirements(),
+                turn_context.config.codex_home.as_path(),
+                instructions,
+                sess.thread_id().to_string(),
+                request_id,
+                attempt,
+            )
+            .await
+        } else {
+            None
+        };
         let send = client_session
             .open_model_response(
                 &prompt,
@@ -3416,6 +3433,7 @@ async fn try_run_sampling_request(
                 },
                 responses_metadata,
                 &inference_trace,
+                guide_input_check.as_ref(),
             )
             .instrument(trace_span!("stream_request"));
         let send = async {
@@ -3754,6 +3772,10 @@ async fn try_run_sampling_request(
                     source.get_or_init(|| id.clone());
                 }
                 let mut tool_runtime = tool_runtime.clone();
+                if let Some(proof) = &stream.guide_input_proof {
+                    Arc::make_mut(&mut tool_runtime.step_context).guide_input_proof =
+                        Some(Arc::clone(proof));
+                }
                 if guardian_probe.is_some() {
                     let tool_step = Arc::make_mut(&mut tool_runtime.step_context);
                     // Probe results are observations; async Guardian remains authoritative.
