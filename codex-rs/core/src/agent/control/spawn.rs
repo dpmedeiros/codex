@@ -394,7 +394,13 @@ impl LocalAgentControl {
             None
         };
         config.model_reasoning_effort = stored_reasoning_effort;
-        if let Some(role_name) = session_source.get_agent_role() {
+        let role_name = session_source.get_agent_role();
+        config.validate_role_for_restore(
+            thread_id,
+            role_name.as_deref(),
+            initial_history.get_rollout_items(),
+        )?;
+        if let Some(role_name) = role_name {
             let runtime_approval_policy = config.permissions.approval_policy.value();
             let runtime_approvals_reviewer = config.approvals_reviewer;
             let runtime_cwd = config.cwd.clone();
@@ -1216,7 +1222,15 @@ impl LocalAgentControl {
             .transpose()
             .map_err(|err| CodexErr::InvalidRequest(format!("invalid stored agent path: {err}")))?;
         let resumed_agent_nickname = stored_thread.agent_nickname.clone();
-        let resumed_agent_role = stored_thread.agent_role.clone();
+        let resumed_agent_role = stored_thread
+            .agent_role
+            .clone()
+            .or_else(|| stored_thread.source.get_agent_role());
+        config.validate_role_for_restore(
+            thread_id,
+            resumed_agent_role.as_deref(),
+            &history.items,
+        )?;
         let initial_history = InitialHistory::Resumed(ResumedHistory {
             history_revision: history.revision,
             conversation_id: thread_id,

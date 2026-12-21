@@ -91,6 +91,7 @@ impl MarketplacePluginManifestFallback {
         let plugin_root = Path::new(if cfg!(windows) { r"C:\" } else { "/" });
         let mut manifest = self.parse_for_plugin_root(plugin_root)?;
         manifest.paths = crate::manifest::PluginManifestPaths {
+            agents: None,
             onboarding_skill: None,
             skills: Vec::new(),
             mcp_servers: None,

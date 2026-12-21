@@ -5388,6 +5388,7 @@ async fn thread_resume_prefers_persisted_git_metadata_for_local_threads() -> Res
         agent_path: None,
         agent_nickname: None,
         agent_role: None,
+        scoped_role_origin: None,
         model_provider: Some("mock_provider".to_string()),
         base_instructions: None,
         dynamic_tools: None,

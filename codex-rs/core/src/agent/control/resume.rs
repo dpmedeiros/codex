@@ -81,12 +81,11 @@ impl LocalAgentControl {
         let mut thread = Arc::clone(root);
         let mut residency = None;
         for id in chain {
-            let config = thread.session.get_config().await;
+            let config = thread.session.config_for_child_reload().await;
             // Usually root resume registered the name from the graph. This also handles
             // stores without a graph, using the same identity restoration path.
             self.restore_agent_identities(&config, &state, vec![id])
                 .await;
-            let config = config.as_ref().clone();
             let pin = self
                 .ensure_v2_agent_loaded(config, id, Some(thread))
                 .await?;

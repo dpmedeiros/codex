@@ -3646,6 +3646,14 @@ pub struct HistoryPosition {
     pub end_byte_offset: u64,
 }
 
+/// Host-selected source of a scoped child role, recorded when creating its thread.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ScopedRoleOrigin {
+    Config,
+    Plugin { id: String },
+}
+
 /// SessionMeta contains session-level data that doesn't correspond to a specific turn.
 ///
 /// NOTE: There used to be an `instructions` field here, which stored user_instructions, but we
@@ -3697,6 +3705,9 @@ pub struct SessionMeta {
     /// Optional role (agent_role) assigned to an AgentControl-spawned sub-agent.
     #[serde(default, alias = "agent_type", skip_serializing_if = "Option::is_none")]
     pub agent_role: Option<String>,
+    /// Absent for unscoped roles and threads created before role provenance was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scoped_role_origin: Option<ScopedRoleOrigin>,
     /// Optional canonical agent path assigned to an AgentControl-spawned sub-agent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_path: Option<String>,
@@ -3756,6 +3767,7 @@ impl Default for SessionMeta {
             thread_source: None,
             agent_nickname: None,
             agent_role: None,
+            scoped_role_origin: None,
             agent_path: None,
             model_provider: None,
             base_instructions: None,

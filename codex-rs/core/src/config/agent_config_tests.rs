@@ -32,6 +32,147 @@ async fn load_config_with_home_as_cwd(codex_home: &TempDir) -> std::io::Result<C
         .await
 }
 
+fn install_plugin_roles_fixture(home: &TempDir, project: &TempDir) -> std::io::Result<PathBuf> {
+    let package = home.path().join("plugins/cache/test/sample/local");
+    let packaged_roles = package.join("codex/agents");
+    let project_roles = project.path().join(".codex/agents");
+    std::fs::create_dir_all(&packaged_roles)?;
+    std::fs::create_dir_all(&project_roles)?;
+    std::fs::write(
+        package.join("plugin.json"),
+        r#"{
+            "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+            "name": "sample",
+            "extensions": {"com.openai": {"agents": "./codex/agents"}}
+        }"#,
+    )?;
+    std::fs::write(
+        project_roles.join("implementer.toml"),
+        r#"name = "implementer"
+description = "Project implementer"
+developer_instructions = "Follow project instructions"
+"#,
+    )?;
+    Ok(package)
+}
+
+async fn configure_plugin_roles(
+    home: &TempDir,
+    project: &TempDir,
+    enabled: bool,
+) -> std::io::Result<Config> {
+    let mut config = setup_trusted_project(
+        home,
+        project,
+        &format!("[features]\nplugins = true\n[plugins.\"sample@test\"]\nenabled = {enabled}\n"),
+    )?
+    .build()
+    .await?;
+    let manager = crate::plugins::plugins_manager_for_config(
+        &config,
+        codex_login::test_support::auth_manager_from_optional_auth(None),
+    );
+    let plugins = manager
+        .plugins_for_config(&config.plugins_config_input())
+        .await;
+    config.load_plugin_roles(&plugins).await;
+    Ok(config)
+}
+
+fn write_packaged_implementer(package: &Path, instructions: &str) -> std::io::Result<()> {
+    std::fs::write(
+        package.join("codex/agents/implementer.toml"),
+        format!(
+            r#"name = "implementer"
+description = "Packaged implementer"
+model = "package-model"
+developer_instructions = "{instructions}"
+"#,
+        ),
+    )
+}
+
+#[tokio::test]
+async fn plugin_roles_follow_enabled_package_without_replacing_the_project_role()
+-> anyhow::Result<()> {
+    let home = TempDir::new()?;
+    let project = TempDir::new()?;
+    let package = install_plugin_roles_fixture(&home, &project)?;
+    for expected in ["First package revision", "Updated package revision"] {
+        write_packaged_implementer(&package, expected)?;
+        let mut config = configure_plugin_roles(&home, &project, true).await?;
+        crate::agent::role::apply_role_to_config(&mut config, Some("sample:implementer"))
+            .await
+            .expect("enabled package role should resolve under its scoped name");
+        assert_eq!(config.developer_instructions.as_deref(), Some(expected));
+        crate::agent::role::apply_role_to_config(&mut config, Some("implementer"))
+            .await
+            .expect("existing project role should still resolve");
+        assert_eq!(
+            config.developer_instructions.as_deref(),
+            Some("Follow project instructions")
+        );
+    }
+
+    let mut disabled = configure_plugin_roles(&home, &project, false).await?;
+    assert_project_role_only(&mut disabled).await;
+
+    std::fs::remove_dir_all(package)?;
+    let mut removed = configure_plugin_roles(&home, &project, true).await?;
+    assert_project_role_only(&mut removed).await;
+    Ok(())
+}
+
+async fn assert_project_role_only(config: &mut Config) {
+    assert!(
+        crate::agent::role::apply_role_to_config(config, Some("sample:implementer"))
+            .await
+            .is_err()
+    );
+    crate::agent::role::apply_role_to_config(config, Some("implementer"))
+        .await
+        .expect("the project role should remain available");
+    assert_eq!(
+        config.developer_instructions.as_deref(),
+        Some("Follow project instructions")
+    );
+}
+
+#[tokio::test]
+async fn plugin_roles_choose_project_then_personal_then_packaged_model() -> anyhow::Result<()> {
+    let home = TempDir::new()?;
+    let project = TempDir::new()?;
+    let package = install_plugin_roles_fixture(&home, &project)?;
+    write_packaged_implementer(&package, "Keep the packaged instructions")?;
+    let user_dir = home.path().join("plugin-role-models/sample");
+    let project_dir = project.path().join(".codex/plugin-role-models/sample");
+    std::fs::create_dir_all(&user_dir)?;
+    std::fs::create_dir_all(&project_dir)?;
+    let user_override = user_dir.join("implementer.toml");
+    let project_override = project_dir.join("implementer.toml");
+    std::fs::write(&user_override, r#"model = "personal-model""#)?;
+    std::fs::write(&project_override, r#"model = "project-model""#)?;
+    for (expected, remove_before_loading) in [
+        ("project-model", None),
+        ("personal-model", Some(project_override)),
+        ("package-model", Some(user_override)),
+    ] {
+        if let Some(path) = remove_before_loading {
+            std::fs::remove_file(path)?;
+        }
+        let mut config = configure_plugin_roles(&home, &project, true).await?;
+        crate::agent::role::apply_role_to_config(&mut config, Some("sample:implementer"))
+            .await
+            .expect("enabled role should be available");
+        assert_eq!(config.model.as_deref(), Some(expected));
+        assert_eq!(
+            config.developer_instructions.as_deref(),
+            Some("Keep the packaged instructions")
+        );
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn load_config_rejects_missing_agent_role_config_file() -> std::io::Result<()> {
     let codex_home = TempDir::new()?;
@@ -1419,5 +1560,105 @@ max_concurrent_threads_per_session = 1
         (None, Some(0))
     );
 
+    Ok(())
+}
+
+#[tokio::test]
+async fn plugin_roles_restored_worker_requires_matching_thread_role_and_marketplace_evidence()
+-> anyhow::Result<()> {
+    use codex_history::RolloutItem;
+    use codex_protocol::ThreadId;
+    use codex_protocol::protocol::{ScopedRoleOrigin, SessionMeta, SessionMetaLine};
+
+    let home = TempDir::new()?;
+    let project = TempDir::new()?;
+    let package = install_plugin_roles_fixture(&home, &project)?;
+    write_packaged_implementer(&package, "Original package")?;
+    let original = configure_plugin_roles(&home, &project, true).await?;
+    let role = "sample:implementer";
+    let worker = ThreadId::new();
+    let other = ThreadId::new();
+    let owner = ScopedRoleOrigin::Plugin {
+        id: "sample@test".into(),
+    };
+    assert_eq!(original.scoped_role_origin(role), Some(owner.clone()));
+    let metadata = |id, name: &str, origin| {
+        RolloutItem::SessionMeta(Box::new(SessionMetaLine {
+            meta: SessionMeta {
+                id,
+                agent_role: Some(name.to_string()),
+                scoped_role_origin: origin,
+                ..SessionMeta::default()
+            },
+            git: None,
+        }))
+    };
+    let saved = metadata(worker, role, Some(owner.clone()));
+    write_packaged_implementer(&package, "New release of the same package")?;
+    let current = configure_plugin_roles(&home, &project, true).await?;
+    current.validate_role_for_restore(worker, Some(role), std::slice::from_ref(&saved))?;
+    for stale_name in [None, Some("implementer")] {
+        assert!(
+            current
+                .validate_role_for_restore(worker, stale_name, std::slice::from_ref(&saved))
+                .is_err()
+        );
+    }
+    for historical in [
+        Vec::new(),
+        vec![metadata(worker, role, None)],
+        vec![metadata(other, role, Some(owner.clone()))],
+        vec![metadata(worker, "sample:designer", Some(owner.clone()))],
+        vec![metadata(worker, role, Some(ScopedRoleOrigin::Config))],
+        vec![metadata(
+            worker,
+            role,
+            Some(ScopedRoleOrigin::Plugin {
+                id: "sample@different".into(),
+            }),
+        )],
+        vec![
+            metadata(other, role, Some(owner.clone())),
+            metadata(worker, role, None),
+        ],
+    ] {
+        assert!(
+            current
+                .validate_role_for_restore(worker, Some(role), &historical)
+                .is_err()
+        );
+    }
+    let project_config = project.path().join(".codex");
+    std::fs::write(
+        project_config.join("config.toml"),
+        "[agents.\"sample:implementer\"]\ndescription='Local implementation'\nconfig_file='legacy.toml'\n",
+    )?;
+    std::fs::write(
+        project_config.join("legacy.toml"),
+        "developer_instructions='Use the local procedure.'\n",
+    )?;
+    let disabled = configure_plugin_roles(&home, &project, false).await?;
+    assert!(
+        disabled
+            .validate_role_for_restore(worker, Some(role), std::slice::from_ref(&saved))
+            .is_err()
+    );
+    let legacy = metadata(worker, role, None);
+    assert!(disabled.agent_roles.contains_key(role));
+    disabled.validate_role_for_restore(worker, Some(role), std::slice::from_ref(&legacy))?;
+    let activated = configure_plugin_roles(&home, &project, true).await?;
+    assert!(
+        activated
+            .validate_role_for_restore(worker, Some(role), &[legacy])
+            .is_err()
+    );
+    std::fs::remove_file(package.join("codex/agents/implementer.toml"))?;
+    let removed = configure_plugin_roles(&home, &project, true).await?;
+    assert!(
+        removed
+            .validate_role_for_restore(worker, Some(role), &[saved])
+            .is_err()
+    );
+    removed.validate_role_for_restore(worker, Some("implementer"), &[])?;
     Ok(())
 }

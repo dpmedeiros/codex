@@ -376,6 +376,7 @@ fn write_rollout_with_user_message(
                     thread_source: None,
                     agent_nickname: None,
                     agent_role: None,
+                    scoped_role_origin: None,
                     agent_path: None,
                     model_provider: Some("test-provider".to_string()),
                     base_instructions: None,

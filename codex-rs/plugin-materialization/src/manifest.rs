@@ -383,6 +383,7 @@ fn resolve_raw_plugin_manifest(
         description,
         keywords,
         paths: codex_plugin::manifest::PluginManifestPaths {
+            agents: None,
             skills: resolve_manifest_paths(plugin_root, "skills", skills.as_ref()),
             onboarding_skill: resolve_openai_onboarding_skill(
                 plugin_root,
@@ -949,6 +950,7 @@ mod tests {
                 description: None,
                 keywords: Vec::new(),
                 paths: PluginManifestPaths {
+                    agents: None,
                     onboarding_skill: None,
                     skills: vec![plugin_root.join("skills").expect("skills URI")],
                     mcp_servers: Some(PluginManifestMcpServers::Path(
