@@ -634,6 +634,10 @@ impl InMemoryThreadStore {
                 .map(|roots| roots.iter().map(AbsolutePathBuf::to_path_buf).collect()),
             agent_nickname: params.source.get_nickname(),
             agent_role: params.source.get_agent_role(),
+            scoped_role_origin: params
+                .extra_config
+                .as_ref()
+                .and_then(|extra| extra.scoped_role_origin.clone()),
             agent_path: params.source.get_agent_path().map(Into::into),
             originator: params.originator.clone(),
             creator_user_id: params.creator_user_id.clone(),

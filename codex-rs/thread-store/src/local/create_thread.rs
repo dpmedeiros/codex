@@ -55,6 +55,11 @@ pub(super) async fn create_thread(
                 .map(AbsolutePathBuf::into_path_buf)
                 .collect()
         }))
+        .with_scoped_role_origin(
+            params
+                .extra_config
+                .and_then(|extra| extra.scoped_role_origin),
+        )
         .with_multi_agent_version(params.multi_agent_version)
         .with_history_mode(params.history_mode)
         .with_history_base(params.history_base)

@@ -130,6 +130,7 @@ pub enum RolloutRecorderParams {
         forked_from_ordinal_exclusive: Option<u64>,
         parent_thread_id: Option<ThreadId>,
         source: Box<SessionSource>,
+        scoped_role_origin: Option<codex_protocol::protocol::ScopedRoleOrigin>,
         thread_source: Option<ThreadSource>,
         originator: String,
         account_scoped: bool,
@@ -249,6 +250,7 @@ impl RolloutRecorderParams {
             forked_from_ordinal_exclusive: None,
             parent_thread_id,
             source: Box::new(source),
+            scoped_role_origin: None,
             thread_source,
             originator,
             account_scoped: false,
@@ -316,6 +318,19 @@ impl RolloutRecorderParams {
         } = &mut self
         {
             *rollout_id_override = Some(rollout_id);
+        }
+        self
+    }
+
+    pub fn with_scoped_role_origin(
+        mut self,
+        origin: Option<codex_protocol::protocol::ScopedRoleOrigin>,
+    ) -> Self {
+        if let Self::Create {
+            scoped_role_origin, ..
+        } = &mut self
+        {
+            *scoped_role_origin = origin;
         }
         self
     }
@@ -963,6 +978,7 @@ impl RolloutRecorder {
                 forked_from_ordinal_exclusive,
                 parent_thread_id,
                 source,
+                scoped_role_origin,
                 thread_source,
                 originator,
                 account_scoped,
@@ -1009,6 +1025,7 @@ impl RolloutRecorder {
                     cli_version: env!("CARGO_PKG_VERSION").to_string(),
                     agent_nickname: source.get_nickname(),
                     agent_role: source.get_agent_role(),
+                    scoped_role_origin,
                     agent_path: source.get_agent_path().map(Into::into),
                     source: *source,
                     thread_source,

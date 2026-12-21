@@ -201,6 +201,7 @@ mod permission_path;
 mod permission_profile_catalog;
 mod permission_profile_selection;
 mod permissions;
+mod plugin_roles;
 mod requirements;
 mod resolved_permission_profile;
 pub(crate) use guardian_policy::resolve_guardian_policy_text;
@@ -1102,6 +1103,8 @@ pub struct Config {
 
     /// User-defined role declarations keyed by role name.
     pub agent_roles: BTreeMap<String, AgentRoleConfig>,
+    /// Scoped roles from the active session packages, including effective model overrides.
+    pub plugin_agent_roles: Arc<BTreeMap<String, codex_agent_roles::PluginAgentRole>>,
 
     /// Maximum token budget allowed for a goal and default budget for new goals.
     pub max_goal_token_budget: Option<i64>,
@@ -5093,6 +5096,7 @@ impl Config {
             agent_default_subagent_reasoning_effort,
             agent_max_depth,
             agent_roles,
+            plugin_agent_roles: Default::default(),
             max_goal_token_budget: cfg
                 .goals
                 .as_ref()

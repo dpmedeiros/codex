@@ -31,6 +31,7 @@ fn environment_descriptor_binds_every_manifest_resource() {
     let root_uri = path_uri(&root);
     let manifest_path = root.join(".codex-plugin/plugin.json");
     let skills = root.join("skills");
+    let agents = root.join("codex/agents");
     let mcp_servers = root.join(".mcp.json");
     let apps = root.join(".app.json");
     let hooks = root.join("hooks/hooks.json");
@@ -43,6 +44,7 @@ fn environment_descriptor_binds_every_manifest_resource() {
         description: None,
         keywords: Vec::new(),
         paths: PluginManifestPaths {
+            agents: Some(path_uri(&agents)),
             onboarding_skill: None,
             skills: vec![path_uri(&skills)],
             mcp_servers: Some(PluginManifestMcpServers::Path(path_uri(&mcp_servers))),
@@ -78,6 +80,7 @@ fn environment_descriptor_binds_every_manifest_resource() {
             description: None,
             keywords: Vec::new(),
             paths: PluginManifestPaths {
+                agents: Some(resource("executor-1", &agents)),
                 onboarding_skill: None,
                 skills: vec![resource("executor-1", &skills)],
                 mcp_servers: Some(PluginManifestMcpServers::Path(resource(
@@ -111,6 +114,7 @@ fn environment_descriptor_rejects_resources_outside_package_root() {
         description: None,
         keywords: Vec::new(),
         paths: PluginManifestPaths {
+            agents: None,
             onboarding_skill: None,
             skills: Vec::new(),
             mcp_servers: Some(PluginManifestMcpServers::Path(path_uri(&outside))),

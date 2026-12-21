@@ -73,7 +73,10 @@ pub struct ThreadPersistenceMetadata {
 
 /// Extra configuration fields for a thread.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ExtraConfig {}
+pub struct ExtraConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scoped_role_origin: Option<codex_protocol::protocol::ScopedRoleOrigin>,
+}
 
 /// Controls whether history inherited from a fork's source thread is returned by `list_turns`
 /// and `list_items`.
