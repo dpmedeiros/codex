@@ -25,6 +25,7 @@ use crate::tools::sandboxing::ensure_executor_can_escalate_with_denied_reads;
 use crate::tools::sandboxing::ensure_native_sandbox;
 use crate::tools::sandboxing::sandbox_override_for_first_attempt;
 use codex_otel::ToolDecisionSource;
+use codex_protocol::error::CodexErr;
 use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::error::SandboxErr;
 use codex_protocol::exec_output::ExecToolCallOutput;
@@ -40,6 +41,7 @@ use codex_sandboxing::SandboxablePreference;
 use codex_sandboxing::policy_transforms::effective_network_sandbox_policy;
 use codex_utils_path_uri::PathConvention;
 use std::sync::Arc;
+use std::time::Duration;
 use std::time::Instant;
 
 pub(crate) struct ToolOrchestrator;
@@ -183,7 +185,66 @@ impl ToolOrchestrator {
                 .await;
             approval.result.map(|_| approval.source)
         };
+        let hook_human_approval = tool_ctx.step_context.hook_human_approval_reason.as_ref();
         let initial_approval_source = match &requirement {
+            ExecApprovalRequirement::Forbidden { reason } => {
+                return Err(ToolError::Rejected(reason.clone()));
+            }
+            ExecApprovalRequirement::Skip {
+                bypass_sandbox: false,
+                ..
+            } if let Some(reason) = hook_human_approval => {
+                let action = tool
+                    .approval_action(req, &tool_ctx.call_id)
+                    .map_err(|err| {
+                        ToolError::Rejected(format!("could not prepare approval action: {err}"))
+                    })?;
+                if environment.environment().is_remote()
+                    || !matches!(
+                        action,
+                        ApprovalAction::ExecCommand {
+                            sandbox_permissions: SandboxPermissions::UseDefault,
+                            additional_permissions: None,
+                            ..
+                        }
+                    )
+                {
+                    return Err(ToolError::Rejected(
+                        "PreToolUse human approval is only available for local commands using default permissions"
+                            .to_string(),
+                    ));
+                }
+                let context = ApprovalContext {
+                    exec_requirement: Some(ExecApprovalRequirement::NeedsHumanApproval {
+                        reason: Some(reason.clone()),
+                    }),
+                    approval_reason: Some(reason.clone()),
+                    ..approval_context()
+                };
+                let approval = tokio::time::timeout(
+                    Duration::from_secs(120),
+                    request_approval(tool, action, context),
+                );
+                tokio::select! {
+                    biased;
+                    () = tool_ctx.cancellation_token.cancelled() => {
+                        return Err(ToolError::Codex(CodexErr::TurnAborted));
+                    }
+                    result = approval => {
+                        result.map_err(|_| ToolError::Rejected(
+                            "PreToolUse human approval timed out".to_string(),
+                        ))??;
+                    }
+                }
+                // This decision must not affect sandbox selection or retries.
+                None
+            }
+            _ if hook_human_approval.is_some() => {
+                return Err(ToolError::Rejected(
+                    "PreToolUse human approval cannot replace the command's existing execution policy"
+                        .to_string(),
+                ));
+            }
             ExecApprovalRequirement::Skip { .. } if !strict_auto_review => {
                 otel.tool_decision(
                     &tool_ctx.tool_name,
@@ -192,9 +253,6 @@ impl ToolOrchestrator {
                     Some(ToolDecisionSource::Config),
                 );
                 None
-            }
-            ExecApprovalRequirement::Forbidden { reason } => {
-                return Err(ToolError::Rejected(reason.clone()));
             }
             ExecApprovalRequirement::Skip { .. }
             | ExecApprovalRequirement::NeedsApproval { .. }
@@ -389,6 +447,16 @@ impl ToolOrchestrator {
                     None
                 };
                 if network_policy_decision.is_some() && network_approval_context.is_none() {
+                    otel.sandbox_outcome(
+                        &otel_tn,
+                        otel_ci,
+                        "denied",
+                        initial_duration,
+                        /*escalated_duration*/ None,
+                    );
+                    return Err(ToolError::Codex(err));
+                }
+                if hook_human_approval.is_some() {
                     otel.sandbox_outcome(
                         &otel_tn,
                         otel_ci,
