@@ -18,6 +18,8 @@ pub(crate) struct PreToolUseOutput {
     pub block_reason: Option<String>,
     pub additional_context: Option<String>,
     pub updated_input: Option<serde_json::Value>,
+    pub asks_for_human_approval: bool,
+    pub human_approval_reason: Option<String>,
     pub invalid_reason: Option<String>,
 }
 
@@ -73,6 +75,7 @@ pub(crate) struct InterruptOutput {
 }
 
 use crate::schema::BlockDecisionWire;
+use crate::schema::HookEventNameWire;
 use crate::schema::HookUniversalOutputWire;
 use crate::schema::InterruptCommandOutputWire;
 use crate::schema::PermissionRequestBehaviorWire;
@@ -118,13 +121,28 @@ fn session_start_output(
     }
 }
 
-pub(crate) fn parse_pre_tool_use(stdout: &str) -> Option<PreToolUseOutput> {
+pub(crate) fn parse_pre_tool_use(
+    stdout: &str,
+    human_approval_enabled: bool,
+) -> Option<PreToolUseOutput> {
+    let value = parse_json_object(stdout)?;
+    // Preserve a recognizable ask when a malformed field prevents typed
+    // deserialization. The handler still has to be synchronous to block execution.
+    let asks_for_human_approval = human_approval_enabled
+        && value
+            .pointer("/hookSpecificOutput/permissionDecision")
+            .and_then(serde_json::Value::as_str)
+            == Some("ask");
     let PreToolUseCommandOutputWire {
         universal: universal_wire,
         decision,
         reason,
         hook_specific_output,
-    } = parse_json(stdout)?;
+    } = match serde_json::from_value(value) {
+        Ok(wire) => wire,
+        Err(_) if asks_for_human_approval => return Some(malformed_human_approval_output()),
+        Err(_) => return None,
+    };
     let universal = UniversalOutput::from(universal_wire);
     let hook_specific_output = hook_specific_output.as_ref();
     let additional_context =
@@ -135,8 +153,15 @@ pub(crate) fn parse_pre_tool_use(stdout: &str) -> Option<PreToolUseOutput> {
             || output.updated_input.is_some()
     });
     let invalid_reason = unsupported_pre_tool_use_universal(&universal).or_else(|| {
-        if use_hook_specific_decision {
-            hook_specific_output.and_then(unsupported_pre_tool_use_hook_specific_output)
+        if asks_for_human_approval && (decision.is_some() || reason.is_some()) {
+            Some(
+                "PreToolUse hook combined permissionDecision:ask with a legacy decision"
+                    .to_string(),
+            )
+        } else if use_hook_specific_decision {
+            hook_specific_output.and_then(|output| {
+                unsupported_pre_tool_use_hook_specific_output(output, human_approval_enabled)
+            })
         } else {
             unsupported_pre_tool_use_legacy_decision(decision.as_ref(), reason.as_deref())
         }
@@ -172,13 +197,40 @@ pub(crate) fn parse_pre_tool_use(stdout: &str) -> Option<PreToolUseOutput> {
         None
     };
 
+    let human_approval_reason = if asks_for_human_approval && invalid_reason.is_none() {
+        hook_specific_output
+            .and_then(|output| output.permission_decision_reason.as_deref())
+            .and_then(trimmed_reason)
+    } else {
+        None
+    };
+
     Some(PreToolUseOutput {
         universal,
         block_reason,
         additional_context,
         updated_input,
+        asks_for_human_approval,
+        human_approval_reason,
         invalid_reason,
     })
+}
+
+fn malformed_human_approval_output() -> PreToolUseOutput {
+    PreToolUseOutput {
+        universal: UniversalOutput {
+            continue_processing: true,
+            stop_reason: None,
+            suppress_output: false,
+            system_message: None,
+        },
+        block_reason: None,
+        additional_context: None,
+        updated_input: None,
+        asks_for_human_approval: true,
+        human_approval_reason: None,
+        invalid_reason: Some("hook returned invalid PreToolUse human approval output".to_string()),
+    }
 }
 
 pub(crate) fn parse_permission_request(stdout: &str) -> Option<PermissionRequestOutput> {
@@ -349,15 +401,12 @@ fn parse_json<T>(stdout: &str) -> Option<T>
 where
     T: for<'de> serde::Deserialize<'de>,
 {
-    let trimmed = stdout.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let value: serde_json::Value = serde_json::from_str(trimmed).ok()?;
-    if !value.is_object() {
-        return None;
-    }
-    serde_json::from_value(value).ok()
+    serde_json::from_value(parse_json_object(stdout)?).ok()
+}
+
+fn parse_json_object(stdout: &str) -> Option<serde_json::Value> {
+    let value: serde_json::Value = serde_json::from_str(stdout.trim()).ok()?;
+    value.is_object().then_some(value)
 }
 
 pub(crate) fn looks_like_json(stdout: &str) -> bool {
@@ -443,6 +492,7 @@ fn unsupported_post_tool_use_hook_specific_output(
 
 fn unsupported_pre_tool_use_hook_specific_output(
     output: &crate::schema::PreToolUseHookSpecificOutputWire,
+    human_approval_enabled: bool,
 ) -> Option<String> {
     if output.updated_input.is_some()
         && !matches!(
@@ -458,8 +508,23 @@ fn unsupported_pre_tool_use_hook_specific_output(
                     "PreToolUse hook returned unsupported permissionDecision:allow".to_string()
                 })
             }
-            Some(PreToolUsePermissionDecisionWire::Ask) => {
+            Some(PreToolUsePermissionDecisionWire::Ask) if !human_approval_enabled => {
                 Some("PreToolUse hook returned unsupported permissionDecision:ask".to_string())
+            }
+            Some(PreToolUsePermissionDecisionWire::Ask) => {
+                if output.hook_event_name != HookEventNameWire::PreToolUse {
+                    return Some("PreToolUse ask requires hookEventName:PreToolUse".to_string());
+                }
+                let reason = output
+                    .permission_decision_reason
+                    .as_deref()
+                    .unwrap_or_default()
+                    .trim();
+                (reason.is_empty() || reason.len() > 1024 || reason.chars().any(char::is_control))
+                    .then(|| {
+                        "PreToolUse ask requires a single-line reason of at most 1024 bytes"
+                            .to_string()
+                    })
             }
             Some(PreToolUsePermissionDecisionWire::Deny) => {
                 if output

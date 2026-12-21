@@ -83,23 +83,26 @@ async fn run(engine: &ClaudeHooksEngine, event: HookEventName) -> (bool, Vec<Hoo
     match event {
         HookEventName::PreToolUse => {
             let outcome = engine
-                .run_pre_tool_use(PreToolUseRequest {
-                    session_id: ThreadId::new(),
-                    turn_id: "turn".to_string(),
-                    subagent: None,
-                    cwd: cwd(),
-                    tool_cwd: None,
-                    transcript_path: None,
-                    model: "test".to_string(),
-                    permission_mode: "default".to_string(),
-                    tool_name: "Bash".to_string(),
-                    matcher_aliases: Vec::new(),
-                    tool_use_id: "call".to_string(),
-                    parent_tool_use_id: None,
-                    tool_target_is_remote: None,
-                    tool_input: json!({ "command": "echo hello" }),
-                    review_only: false,
-                })
+                .run_pre_tool_use(
+                    PreToolUseRequest {
+                        session_id: ThreadId::new(),
+                        turn_id: "turn".to_string(),
+                        subagent: None,
+                        cwd: cwd(),
+                        tool_cwd: None,
+                        transcript_path: None,
+                        model: "test".to_string(),
+                        permission_mode: "default".to_string(),
+                        tool_name: "Bash".to_string(),
+                        matcher_aliases: Vec::new(),
+                        tool_use_id: "call".to_string(),
+                        parent_tool_use_id: None,
+                        tool_target_is_remote: None,
+                        tool_input: json!({ "command": "echo hello" }),
+                        review_only: false,
+                    },
+                    /*human_approval_enabled*/ false,
+                )
                 .await;
             assert_eq!(outcome.updated_input, None);
             (outcome.should_block, outcome.hook_events)
