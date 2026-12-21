@@ -122,6 +122,7 @@ use codex_protocol::models::ContentItem;
 use codex_protocol::models::MessagePhase;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::openai_models::InputModality;
+use codex_protocol::openai_models::ReasoningEffort;
 use codex_protocol::protocol::AgentMessageContentDeltaEvent;
 use codex_protocol::protocol::AgentReasoningSectionBreakEvent;
 use codex_protocol::protocol::CodexErrorInfo;
@@ -502,7 +503,7 @@ pub(crate) async fn run_turn(
         world_state = updated;
     }
     let mut can_drain_pending_input = input.is_empty();
-    if run_hooks_and_record_input_entries(
+    let recorded_input = run_hooks_and_record_input_entries(
         &sess,
         &turn_context,
         &first_step_context.settings.model_info,
@@ -510,11 +511,11 @@ pub(crate) async fn run_turn(
         /*pending_input*/ &[],
         Recording::Live(PersistContext::TurnStart),
     )
-    .await?
-    .blocked
-    {
+    .await?;
+    if recorded_input.blocked {
         return Ok(None);
     }
+    let effort_model = Arc::clone(&first_step_context.settings.model_info);
 
     // Guardian can replace its submitted prompt with response items during finalization.
     // Those skip UserInput telemetry above, so emit the saved prompt after acceptance.
@@ -772,11 +773,25 @@ pub(crate) async fn run_turn(
         .await;
 
         // Capture once so context, advertised tools, and tool calls share one request view.
-        let step_context = match (input_step, next_step_context.take()) {
+        let mut step_context = match (input_step, next_step_context.take()) {
             (Some(step), _) => step,
             (None, Some(step)) if pending_input.is_empty() => step,
             (None, _) => capture_step().await?,
         };
+        if let Some(effort) = &recorded_input.reasoning_effort
+            && step_context.settings.model_info.slug == effort_model.slug
+            && step_context.settings.effective_reasoning_effort()
+                != Some(ReasoningEffort::Persistent)
+            && step_context
+                .settings
+                .model_info
+                .supported_reasoning_levels
+                .iter()
+                .any(|preset| &preset.effort == effort)
+        {
+            Arc::make_mut(&mut step_context).settings =
+                Arc::new(step_context.settings.with_effort(effort));
+        }
         // A decision can arrive while the model is writing a text-only reply.
         let prompt_pending_before_sampling = turn_context
             .retained_prompts
