@@ -2068,11 +2068,15 @@ dependencies = [
 name = "codex-agent-roles"
 version = "0.0.0"
 dependencies = [
+ "cap-fs-ext",
+ "cap-std",
  "codex-config",
  "codex-file-system",
  "codex-utils-absolute-path",
  "codex-utils-path-uri",
+ "libc",
  "serde",
+ "tokio",
  "toml 0.9.11+spec-1.1.0",
  "tracing",
 ]
@@ -3274,6 +3278,7 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "chrono",
+ "codex-agent-roles",
  "codex-analytics",
  "codex-app-server-protocol",
  "codex-config",
@@ -4788,6 +4793,7 @@ dependencies = [
 name = "codex-plugin"
 version = "0.0.0"
 dependencies = [
+ "codex-agent-roles",
  "codex-config",
  "codex-core-plugin-common",
  "codex-protocol",

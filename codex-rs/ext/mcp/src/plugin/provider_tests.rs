@@ -432,6 +432,7 @@ fn resolved_plugin(
             description: None,
             keywords: Vec::new(),
             paths: PluginManifestPaths {
+                agents: None,
                 onboarding_skill: None,
                 skills: Vec::new(),
                 mcp_servers,

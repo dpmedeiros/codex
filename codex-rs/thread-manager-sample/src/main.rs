@@ -351,6 +351,7 @@ async fn new_config(
         agent_interrupt_message_enabled: false,
         agent_max_depth: 1,
         agent_roles: BTreeMap::new(),
+        plugin_agent_roles: Default::default(),
         memories: MemoriesConfig::default(),
         sqlite: SqliteConfig::from_sqlite_home_with_nfs_enforcement(
             codex_home.clone(),

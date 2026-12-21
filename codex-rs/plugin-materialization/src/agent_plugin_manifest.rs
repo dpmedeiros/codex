@@ -126,6 +126,11 @@ pub(super) fn parse_agent_plugin_manifest_uri(
         }
     }
 
+    let agents = super::resolve_manifest_path(
+        plugin_root,
+        "extensions.com.openai.agents",
+        codex_extension.and_then(|extension| extension.get("agents")?.as_str()),
+    );
     let onboarding_skill = resolve_openai_onboarding_skill(plugin_root, codex_extension);
     let codex_extension = codex_extension.map(serde_json::to_string).transpose()?;
 
@@ -183,6 +188,7 @@ pub(super) fn parse_agent_plugin_manifest_uri(
 
     if let Some(extension) = codex_extension.as_deref() {
         apply_codex_agent_plugin_extension(&mut resolved, plugin_root, manifest_path, extension)?;
+        resolved.paths.agents = agents;
         resolved.paths.onboarding_skill = onboarding_skill;
     } else if let Some((overlay_path, overlay_contents)) = overlay {
         apply_codex_agent_plugin_extension(

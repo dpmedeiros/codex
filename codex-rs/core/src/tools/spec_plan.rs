@@ -1142,7 +1142,7 @@ fn agent_type_description(
     default_agent_type_description: &str,
 ) -> String {
     let agent_type_description =
-        crate::agent::role::spawn_tool_spec::build(&turn_context.config.agent_roles);
+        crate::agent::role::spawn_tool_spec::build_for_config(&turn_context.config);
     if agent_type_description.is_empty() {
         default_agent_type_description.to_string()
     } else {
@@ -1960,7 +1960,7 @@ fn add_collaboration_tools(context: &CoreToolPlanContext<'_>, registry: &mut Too
                                 .features
                                 .enabled(Feature::ModelCatalogInContext),
                             agent_type_description,
-                            expose_agent_type: !turn_context.config.agent_roles.is_empty(),
+                            expose_agent_type: turn_context.config.has_custom_agent_roles(),
                             hide_agent_type_model_reasoning: hide_spawn_agent_metadata,
                             expose_spawn_agent_model_overrides: turn_context
                                 .config
@@ -2071,7 +2071,7 @@ fn add_collaboration_tools(context: &CoreToolPlanContext<'_>, registry: &mut Too
                         .features
                         .enabled(Feature::ModelCatalogInContext),
                     agent_type_description,
-                    expose_agent_type: !turn_context.config.agent_roles.is_empty(),
+                    expose_agent_type: turn_context.config.has_custom_agent_roles(),
                     hide_agent_type_model_reasoning: false,
                     expose_spawn_agent_model_overrides: true,
                     expose_environment_ids: false,

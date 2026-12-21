@@ -577,6 +577,7 @@ async fn backfill_scans_existing_rollouts() -> Result<()> {
                     agent_path: None,
                     agent_nickname: None,
                     agent_role: None,
+                    scoped_role_origin: None,
                     model_provider: None,
                     base_instructions: None,
                     dynamic_tools: None,

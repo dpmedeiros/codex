@@ -1518,6 +1518,7 @@ impl Session {
             .plugins_for_config(&plugins_input)
             .await
             .without_plugins(&session_configuration.disabled_plugin_ids);
+        per_turn_config.load_plugin_roles(&plugin_outcome).await;
         let trusted_plugin_roots = TrustedPluginRoots::from_plugin_load_outcome(
             &plugin_outcome,
             per_turn_config.codex_home.as_path(),

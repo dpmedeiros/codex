@@ -837,6 +837,7 @@ async fn load_plugin(
         root,
         enabled: plugin.enabled.unwrap_or(true),
         skill_roots: Vec::new(),
+        agent_roles: Default::default(),
         skill_discovery_mode: SkillDiscoveryMode::Recursive,
         disabled_skill_paths: HashSet::new(),
         has_enabled_skills: false,
@@ -902,6 +903,15 @@ async fn load_plugin(
             remote_plugin_id_resolver: _,
             skill_root_loader,
         } => {
+            if let Some(agents) = &manifest_paths.agents {
+                loaded_plugin.agent_roles = codex_agent_roles::load_plugin_agent_roles(
+                    &loaded_plugin.config_name,
+                    &plugin_root,
+                    agents,
+                )
+                .await
+                .into();
+            }
             loaded_plugin.manifest_name = Some(manifest.display_name().to_string());
             loaded_plugin.manifest_description = manifest.description.clone();
             let plugin_identity = PluginIdentity {

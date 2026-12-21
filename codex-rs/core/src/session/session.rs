@@ -1255,7 +1255,13 @@ impl Session {
                             creator_account_id: auth.as_ref().and_then(CodexAuth::get_account_id),
                             session_id,
                             thread_id,
-                            extra_config: config.extra_config.clone(),
+                            extra_config: session_source
+                                .get_agent_role()
+                                .as_deref()
+                                .and_then(|name| config.scoped_role_origin(name))
+                                .map(|origin| crate::config::ExtraConfig {
+                                    scoped_role_origin: Some(origin),
+                                }),
                             forked_from_id,
                             parent_thread_id,
                             source: session_source,

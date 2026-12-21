@@ -72,7 +72,11 @@ async fn apply_role_to_config_inner(
     let Some(config_file) = role.config_file.as_ref() else {
         return Ok(());
     };
-    let role_layer_toml = load_role_layer_toml(config, config_file, is_built_in, role_name).await?;
+    let role_layer_toml = if let Some(package_role) = config.plugin_agent_roles.get(role_name) {
+        package_role.layer.clone()
+    } else {
+        load_role_layer_toml(config, config_file, is_built_in, role_name).await?
+    };
     let role_config = deserialize_config_toml_with_base(role_layer_toml, &config.codex_home)?;
     let mut overrides = AgentRoleOverrides {
         developer_instructions: role_config.developer_instructions,
@@ -164,8 +168,10 @@ pub(crate) fn resolve_role_config<'a>(
     role_name: &str,
 ) -> Option<&'a AgentRoleConfig> {
     config
-        .agent_roles
+        .plugin_agent_roles
         .get(role_name)
+        .map(|role| &role.declaration)
+        .or_else(|| config.agent_roles.get(role_name))
         .or_else(|| built_in::configs().get(role_name))
 }
 
@@ -246,69 +252,84 @@ pub(crate) mod spawn_tool_spec {
     /// Builds the spawn-agent tool description text from built-in and configured roles.
     pub(crate) fn build(user_defined_agent_roles: &BTreeMap<String, AgentRoleConfig>) -> String {
         let built_in_roles = built_in::configs();
-        build_from_configs(built_in_roles, user_defined_agent_roles)
+        build_role_list(built_in_roles, user_defined_agent_roles, &BTreeMap::new())
     }
 
-    // This function is not inlined for testing purpose.
-    fn build_from_configs(
+    pub(crate) fn build_for_config(config: &Config) -> String {
+        build_role_list(
+            built_in::configs(),
+            &config.agent_roles,
+            &config.plugin_agent_roles,
+        )
+    }
+
+    fn build_role_list(
         built_in_roles: &BTreeMap<String, AgentRoleConfig>,
         user_defined_roles: &BTreeMap<String, AgentRoleConfig>,
+        plugin_roles: &BTreeMap<String, codex_agent_roles::PluginAgentRole>,
     ) -> String {
         let mut seen = BTreeSet::new();
         let mut formatted_roles = Vec::new();
+        for (name, role) in plugin_roles {
+            seen.insert(name.as_str());
+            formatted_roles.push(format_role(name, &role.declaration, Some(&role.layer)));
+        }
         for (name, declaration) in user_defined_roles {
             if seen.insert(name.as_str()) {
-                formatted_roles.push(format_role(name, declaration));
+                formatted_roles.push(format_role(name, declaration, None));
             }
         }
         for (name, declaration) in built_in_roles {
             if seen.insert(name.as_str()) {
-                formatted_roles.push(format_role(name, declaration));
+                formatted_roles.push(format_role(name, declaration, None));
             }
         }
 
         format!("Available roles:\n{}", formatted_roles.join("\n"))
     }
 
-    fn format_role(name: &str, declaration: &AgentRoleConfig) -> String {
-        if let Some(description) = &declaration.description {
-            let locked_settings_note = declaration
+    fn format_role(
+        name: &str,
+        declaration: &AgentRoleConfig,
+        package_layer: Option<&TomlValue>,
+    ) -> String {
+        let Some(description) = &declaration.description else {
+            return format!("{name}: no description");
+        };
+        let note = match package_layer {
+            Some(layer) => locked_settings_note(layer),
+            None => declaration
                 .config_file
                 .as_ref()
-                .and_then(|config_file| {
-                    built_in::config_file_contents(config_file)
+                .and_then(|path| {
+                    built_in::config_file_contents(path)
                         .map(str::to_owned)
-                        .or_else(|| std::fs::read_to_string(config_file).ok())
+                        .or_else(|| std::fs::read_to_string(path).ok())
                 })
                 .and_then(|contents| toml::from_str::<TomlValue>(&contents).ok())
-                .map(|role_toml| {
-                    let model = role_toml
-                        .get("model")
-                        .and_then(TomlValue::as_str);
-                    let reasoning_effort = role_toml
-                        .get("model_reasoning_effort")
-                        .and_then(TomlValue::as_str);
-                    match (model, reasoning_effort) {
-                        (Some(model), Some(reasoning_effort)) => format!(
-                            "\n- This role's model is set to `{model}` and its reasoning effort is set to `{reasoning_effort}`. These settings cannot be changed."
-                        ),
-                        (Some(model), None) => {
-                            format!(
-                                "\n- This role's model is set to `{model}` and cannot be changed."
-                            )
-                        }
-                        (None, Some(reasoning_effort)) => {
-                            format!(
-                                "\n- This role's reasoning effort is set to `{reasoning_effort}` and cannot be changed."
-                            )
-                        }
-                        (None, None) => String::new(),
-                    }
-                })
-                .unwrap_or_default();
-            format!("{name}: {{\n{description}{locked_settings_note}\n}}")
-        } else {
-            format!("{name}: no description")
+                .as_ref()
+                .map(locked_settings_note)
+                .unwrap_or_default(),
+        };
+        format!("{name}: {{\n{description}{note}\n}}")
+    }
+
+    fn locked_settings_note(role: &TomlValue) -> String {
+        let model = role.get("model").and_then(TomlValue::as_str);
+        let effort = role
+            .get("model_reasoning_effort")
+            .and_then(TomlValue::as_str);
+        match (model, effort) {
+            (Some(model), Some(reasoning_effort)) => format!(
+                "\n- This role's model is set to `{model}` and its reasoning effort is set to `{reasoning_effort}`. These settings cannot be changed."
+            ),
+            (Some(model), None) => {
+                format!("\n- This role's model is set to `{model}` and cannot be changed.")
+            }
+            (None, Some(reasoning_effort)) => format!(
+                "\n- This role's reasoning effort is set to `{reasoning_effort}` and cannot be changed."
+            ),
+            (None, None) => String::new(),
         }
     }
 }
