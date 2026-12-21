@@ -8,6 +8,8 @@ use crate::tools::handlers::multi_agents::collab_tool_call_status;
 use crate::tools::handlers::multi_agents_spec::SpawnAgentToolOptions;
 use crate::tools::handlers::multi_agents_spec::create_spawn_agent_tool_v2;
 use crate::tools::handlers::multi_agents_v2::message_tool::message_content;
+use crate::tools::hook_names::HookToolName;
+use crate::tools::registry::function_hook_tool_name;
 use crate::turn_timing::now_unix_timestamp_ms;
 use codex_protocol::ThreadId;
 use codex_tools::ToolSpec;
@@ -101,14 +103,17 @@ async fn handle_spawn_agent(
     let ToolInvocation {
         session,
         step_context,
-        payload,
         call_id,
         source,
         ..
-    } = invocation;
+    } = &invocation;
     let turn = &step_context.turn;
-    let arguments = function_arguments(payload)?;
-    let args: SpawnAgentArgs = parse_arguments(&arguments)?;
+    let ToolPayload::Function { arguments } = &invocation.payload else {
+        return Err(FunctionCallError::RespondToModel(
+            "collab handler received unsupported payload".to_string(),
+        ));
+    };
+    let args: SpawnAgentArgs = parse_arguments(arguments)?;
     if args.environment_ids.is_some()
         && !turn
             .config
@@ -128,12 +133,10 @@ async fn handle_spawn_agent(
         .filter(|role| !role.is_empty());
 
     let spawned = crate::thread_spawn::spawn(
-        &session,
-        &step_context,
-        &call_id,
+        &invocation,
         ThreadSpawnRequest {
             task_name: args.task_name,
-            message: agent_message_from_tool(message, &source),
+            message: agent_message_from_tool(message, source),
             fork_mode: fork_mode.clone(),
             agent_type: args.agent_type.clone(),
             model: args.model,
@@ -145,12 +148,13 @@ async fn handle_spawn_agent(
     .await
     .map_err(|err| match err {
         ThreadSpawnError::Preparation(message) => FunctionCallError::RespondToModel(message),
+        ThreadSpawnError::Blocked(message) => FunctionCallError::Blocked(message),
         ThreadSpawnError::Backend(err) => {
             record_collab_spawn_failure(
                 &turn.session_telemetry,
                 turn.config.apps_mcp_product_sku.as_deref(),
                 &err,
-                &call_id,
+                call_id,
                 &turn.sub_id,
                 fork_mode.as_ref(),
                 turn.multi_agent_version,
@@ -168,12 +172,12 @@ async fn handle_spawn_agent(
         .get_nickname()
         .or(spawned_agent.metadata.agent_nickname);
     emit_sub_agent_activity(
-        &session,
+        session,
         turn,
         SubAgentActivityItem {
             model: Some(agent_snapshot.model.clone()),
             reasoning_effort: agent_snapshot.reasoning_effort.clone(),
-            id: call_id.into(),
+            id: call_id.clone().into(),
             agent_thread_id: new_thread_id,
             agent_path: new_agent_path.clone(),
             kind: SubAgentActivityKind::Started,
@@ -201,6 +205,10 @@ async fn handle_spawn_agent(
 }
 
 impl CoreToolRuntime for Handler {
+    fn hook_tool_name(&self, tool_name: &ToolName) -> HookToolName {
+        function_hook_tool_name(tool_name).with_native_spawn_aliases()
+    }
+
     fn matches_kind(&self, payload: &ToolPayload) -> bool {
         matches!(payload, ToolPayload::Function { .. })
     }

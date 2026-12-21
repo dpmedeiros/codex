@@ -155,12 +155,17 @@ pub(crate) trait CoreToolRuntime: ToolExecutor<ToolInvocation> {
     /// Observes a tool result only after all PostToolUse hooks accept it.
     fn on_tool_result_accepted(&self, _invocation: &ToolInvocation, _result: &dyn ToolOutput) {}
 
+    /// Returns the hook payload name and matcher aliases for this runtime.
+    fn hook_tool_name(&self, tool_name: &ToolName) -> HookToolName {
+        function_hook_tool_name(tool_name)
+    }
+
     fn post_tool_use_payload(
         &self,
         invocation: &ToolInvocation,
         result: &dyn ToolOutput,
     ) -> Option<PostToolUsePayload> {
-        function_post_tool_use_payload(invocation, result)
+        function_post_tool_use_payload(self, invocation, result)
     }
 
     fn pre_tool_use_payload(&self, invocation: &ToolInvocation) -> Option<PreToolUsePayload> {
@@ -169,7 +174,7 @@ pub(crate) trait CoreToolRuntime: ToolExecutor<ToolInvocation> {
         };
 
         Some(PreToolUsePayload {
-            tool_name: function_hook_tool_name(&invocation.tool_name),
+            tool_name: self.hook_tool_name(&invocation.tool_name),
             tool_input: function_hook_tool_input(arguments),
         })
     }
@@ -1329,7 +1334,8 @@ async fn apply_post_tool_use(
     Ok(Some(outcome))
 }
 
-fn function_post_tool_use_payload(
+fn function_post_tool_use_payload<T: CoreToolRuntime + ?Sized>(
+    tool: &T,
     invocation: &ToolInvocation,
     result: &dyn ToolOutput,
 ) -> Option<PostToolUsePayload> {
@@ -1340,7 +1346,7 @@ fn function_post_tool_use_payload(
     if !result.success_for_logging() {
         return None;
     }
-    let tool_name = function_hook_tool_name(&invocation.tool_name);
+    let tool_name = tool.hook_tool_name(&invocation.tool_name);
     let hooks = with_tool_environment_hooks(
         &invocation.session,
         &invocation.step_context.turn,
@@ -1403,7 +1409,7 @@ pub(crate) fn function_hook_tool_name(tool_name: &ToolName) -> HookToolName {
     HookToolName::new(flat_tool_name(tool_name).into_owned())
 }
 
-fn function_hook_tool_input(arguments: &str) -> Value {
+pub(crate) fn function_hook_tool_input(arguments: &str) -> Value {
     if arguments.trim().is_empty() {
         return Value::Object(serde_json::Map::new());
     }

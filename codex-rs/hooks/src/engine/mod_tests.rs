@@ -163,6 +163,7 @@ fn permission_request_timeout_only_counts_synchronous_handlers() {
             command: command.to_string(),
             r#async: false,
             env: HashMap::new(),
+            input_version: None,
         },
     };
     let asynchronous_handler = ConfiguredHandler {
@@ -171,6 +172,7 @@ fn permission_request_timeout_only_counts_synchronous_handlers() {
             command: command.to_string(),
             r#async: true,
             env: HashMap::new(),
+            input_version: None,
         },
         ..synchronous_handler.clone()
     };
@@ -218,6 +220,7 @@ fn pre_tool_use_hook_events(command: impl Into<String>) -> HookEventsToml {
                 on_failure: None,
                 include_workspace_roots: false,
                 additional_context_limit: None,
+                input_version: None,
             }],
         }],
         ..Default::default()
@@ -326,6 +329,7 @@ fn recorded_review_selects_only_synchronous_hooks_without_changing_live_selectio
             on_failure: None,
             include_workspace_roots: false,
             additional_context_limit: None,
+            input_version: None,
         });
     let config_layer_stack = required_hooks_stack(
         managed_hooks_for_current_platform(temp.path(), events),
@@ -725,6 +729,7 @@ with Path(sys.argv[1]).open("a", encoding="utf-8") as handle:
                             on_failure: None,
                             include_workspace_roots,
                             additional_context_limit: None,
+                            input_version: None,
                         },
                     )
                     .collect(),
@@ -909,6 +914,7 @@ async fn requirements_managed_hooks_execute_windows_command_override() {
                     on_failure: None,
                     include_workspace_roots: false,
                     additional_context_limit: None,
+                    input_version: None,
                 }],
             }],
             ..Default::default()
@@ -996,6 +1002,7 @@ fn unknown_requirement_source_hooks_stay_managed() {
                     on_failure: None,
                     include_workspace_roots: false,
                     additional_context_limit: None,
+                    input_version: None,
                 }],
             }],
             ..Default::default()
@@ -1069,6 +1076,7 @@ fn user_disablement_filters_non_managed_hooks_but_not_managed_hooks() {
                     on_failure: None,
                     include_workspace_roots: false,
                     additional_context_limit: None,
+                    input_version: None,
                 }],
             }],
             ..Default::default()
@@ -1303,6 +1311,85 @@ fn trusted_plugin_hook_stack(
 }
 
 #[test]
+fn bypass_mode_disables_trusted_versioned_plugin_dispatch_hooks() {
+    let temp = tempdir().expect("create plugin fixture");
+    let plugin_root =
+        AbsolutePathBuf::try_from(temp.path().join("fixture-plugin")).expect("plugin root");
+    fs::create_dir_all(plugin_root.join("hooks")).expect("create hook folder");
+    let source_path = plugin_root.join("hooks/hooks.json");
+    let declaration = serde_json::json!({
+        "PreToolUse": [{
+            "matcher": "^spawn_agent$",
+            "hooks": [
+                {"type": "command", "command": "echo versioned fixture", "inputVersion": 2},
+                {"type": "command", "command": "echo legacy fixture"}
+            ]
+        }]
+    });
+    fs::write(
+        source_path.as_path(),
+        serde_json::json!({"hooks": declaration.clone()}).to_string(),
+    )
+    .expect("write synthetic plugin hook declaration");
+    let sources = vec![PluginHookSource {
+        plugin_id: PluginId::parse("fixture@test").expect("plugin id"),
+        plugin_data_root: plugin_root.join("data"),
+        plugin_root,
+        source_path: source_path.clone(),
+        source_relative_path: "hooks/hooks.json".to_string(),
+        hooks: serde_json::from_value(declaration).expect("parse hook declaration"),
+    }];
+    let stack = trusted_plugin_hook_stack(
+        AbsolutePathBuf::try_from(temp.path().join("config.toml")).expect("config path"),
+        &sources,
+    );
+    let normal = super::discovery::discover_handlers(
+        Some(&stack),
+        sources.clone(),
+        Vec::new(),
+        /*bypass_hook_trust*/ false,
+        DiscoveryMode::Runtime,
+    );
+    assert_eq!(normal.handlers.len(), 2);
+    assert!(normal.handlers[0].uses_versioned_input());
+    assert!(!normal.handlers[1].uses_versioned_input());
+    let versioned_key = &normal.hook_entries[0].key;
+    assert_eq!(
+        normal.hook_entries[0].trust_status,
+        HookTrustStatus::Trusted
+    );
+
+    let bypass = super::discovery::discover_handlers(
+        Some(&stack),
+        sources,
+        Vec::new(),
+        /*bypass_hook_trust*/ true,
+        DiscoveryMode::Runtime,
+    );
+    assert_eq!(bypass.handlers.len(), 1);
+    assert!(matches!(
+        &bypass.handlers[0].kind,
+        ConfiguredHandlerKind::Command {
+            command, input_version: None, ..
+        } if command == "echo legacy fixture"
+    ));
+    let listed_as_disabled = bypass
+        .hook_entries
+        .iter()
+        .any(|entry| &entry.key == versioned_key && !entry.enabled);
+    let warned = bypass.warnings.iter().any(|warning| {
+        let message = warning.to_ascii_lowercase();
+        message.contains("bypass")
+            && message.contains("version")
+            && warning.contains(&source_path.display().to_string())
+    });
+    assert!(
+        listed_as_disabled || warned,
+        "report that the versioned plugin hook cannot control dispatch in bypass mode"
+    );
+}
+
+#[test]
 fn requirements_managed_hooks_load_when_managed_dir_is_missing() {
     let temp = tempdir().expect("create temp dir");
     let missing_dir = temp.path().join("missing-managed-hooks");
@@ -1320,6 +1407,7 @@ fn requirements_managed_hooks_load_when_managed_dir_is_missing() {
                     on_failure: None,
                     include_workspace_roots: false,
                     additional_context_limit: None,
+                    input_version: None,
                 }],
             }],
             ..Default::default()
@@ -1380,6 +1468,7 @@ fn requirements_managed_hooks_load_when_managed_dir_is_missing() {
             command: "echo hi".to_string(),
             r#async: false,
             env: HashMap::new(),
+            input_version: None,
         }
     );
     assert_eq!(
@@ -2153,6 +2242,7 @@ fn bundled_cleanup_trust_does_not_extend_to_other_handlers() {
             on_failure: None,
             include_workspace_roots: false,
             additional_context_limit: None,
+            input_version: None,
         },
     ]);
     source.hooks.stop.push(MatcherGroup {
@@ -2333,6 +2423,7 @@ fn disabled_hooks_feature_keeps_builtin_cleanup_but_not_trusted_plugin_hooks() {
         on_failure: None,
         include_workspace_roots: false,
         additional_context_limit: None,
+        input_version: None,
     });
     let stack = trusted_plugin_hook_stack(cwd().join("config.toml"), &[source.clone()]);
     let discovered = super::discovery::discover_handlers(
@@ -2404,6 +2495,7 @@ print(json.dumps({
                     on_failure: None,
                     include_workspace_roots: false,
                     additional_context_limit: None,
+                    input_version: None,
                 }],
             }],
             ..Default::default()
@@ -2544,6 +2636,7 @@ fn plugin_hook_sources_expand_plugin_placeholders() {
                     on_failure: None,
                     include_workspace_roots: false,
                     additional_context_limit: None,
+                    input_version: None,
                 }],
             }],
             ..Default::default()
@@ -2592,6 +2685,7 @@ fn plugin_hook_sources_expand_plugin_placeholders() {
                     plugin_data_root.display().to_string(),
                 ),
             ]),
+            input_version: None,
         }
     );
 }
@@ -2903,6 +2997,7 @@ async fn workspace_roots_are_lazy_and_default_post_input_stays_borrowed() {
         command: "unused".to_string(),
         env: HashMap::new(),
         r#async: false,
+        input_version: None,
     };
     assert!(matches!(
         handler.event_input(&input, Some(resolver.as_ref())),

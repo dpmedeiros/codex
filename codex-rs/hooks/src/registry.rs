@@ -292,6 +292,14 @@ impl Hooks {
         self.engine.preview_pre_tool_use(request)
     }
 
+    pub fn preview_pre_tool_use_phase(
+        &self,
+        request: &PreToolUseRequest,
+        phase: crate::PreToolUsePhase<'_>,
+    ) -> Vec<codex_protocol::protocol::HookRunSummary> {
+        self.engine.preview_pre_tool_use_phase(request, phase)
+    }
+
     pub fn preview_permission_request(
         &self,
         request: &PermissionRequestRequest,
@@ -345,6 +353,14 @@ impl Hooks {
 
     pub async fn run_pre_tool_use(&self, request: PreToolUseRequest) -> PreToolUseOutcome {
         self.engine.run_pre_tool_use(request).await
+    }
+
+    pub async fn run_pre_tool_use_phase(
+        &self,
+        request: PreToolUseRequest,
+        phase: crate::PreToolUsePhase<'_>,
+    ) -> PreToolUseOutcome {
+        self.engine.run_pre_tool_use_phase(request, phase).await
     }
 
     pub async fn run_permission_request(

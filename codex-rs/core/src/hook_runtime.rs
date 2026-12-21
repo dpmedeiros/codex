@@ -17,7 +17,9 @@ use codex_hooks::PermissionRequestRequest;
 use codex_hooks::PostToolUseOutcome;
 use codex_hooks::PostToolUseRequest;
 use codex_hooks::PreToolUseOutcome;
+use codex_hooks::PreToolUsePhase;
 use codex_hooks::PreToolUseRequest;
+use codex_hooks::ResolvedSpawnHookInput;
 use codex_hooks::SessionStartOutcome;
 use codex_hooks::StartHookTarget;
 use codex_hooks::StopHookTarget;
@@ -58,11 +60,14 @@ use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 use tracing::instrument;
 
+use crate::agent::host::AgentRuntimeServices;
 use crate::context::ContextualUserFragment;
 use crate::context::HookAdditionalContext;
 use crate::environment_selection::TurnEnvironmentSnapshot;
 use crate::event_mapping::is_contextual_user_message_content;
 use crate::event_mapping::user_input_parts;
+use crate::function_tool::FunctionCallError;
+use crate::function_tool::OrCancelToolExt;
 use crate::guardian::GuardianReviewContext;
 use crate::hook_environment_executor::with_environment_hooks;
 use crate::hook_environment_executor::with_tool_environment_hooks;
@@ -71,9 +76,13 @@ use crate::session::session::Session;
 use crate::session::step_context::StepContext;
 use crate::session::turn_context::TurnContext;
 use crate::state::TurnState;
+use crate::tools::context::ToolInvocation;
+use crate::tools::context::ToolPayload;
 use crate::tools::hook_names::HookToolName;
 use crate::tools::registry::PostToolUsePayload;
 use crate::tools::registry::PreToolUsePayload;
+use crate::tools::registry::function_hook_tool_input;
+use crate::tools::registry::function_hook_tool_name;
 use crate::tools::sandboxing::PermissionRequestPayload;
 use crate::turn_metadata::ExecutionMetadata;
 
@@ -225,6 +234,76 @@ pub(crate) async fn run_pre_tool_use_hooks(
     target_environments: &[&str],
     context_policy: PreToolUseContextPolicy,
 ) -> PreToolUseHookResult {
+    let phase = if payload.tool_name.is_native_spawn()
+        && matches!(sess.agent_runtime, AgentRuntimeServices::Controller)
+    {
+        PreToolUsePhase::BeforeNativeSpawn
+    } else {
+        PreToolUsePhase::Ordinary
+    };
+    run_pre_tool_use_hooks_for_phase(
+        sess,
+        step_context,
+        tool_use_id,
+        parent_tool_use_id,
+        payload,
+        tool_cwd,
+        target_environments,
+        context_policy,
+        phase,
+    )
+    .await
+}
+
+pub(crate) async fn run_resolved_spawn_hooks(
+    invocation: &ToolInvocation,
+    resolved_profile: Option<String>,
+) -> Result<(), FunctionCallError> {
+    let evidence = ResolvedSpawnHookInput {
+        caller_agent_id: invocation.session.thread_id().to_string(),
+        dispatch_id: uuid::Uuid::new_v4().to_string(),
+        resolved_profile,
+    };
+    let ToolPayload::Function { arguments } = &invocation.payload else {
+        return Err(FunctionCallError::FailedBeforeExecution(
+            "native spawn requires function input".to_string(),
+        ));
+    };
+    let payload = PreToolUsePayload {
+        tool_name: function_hook_tool_name(&invocation.tool_name).with_native_spawn_aliases(),
+        tool_input: function_hook_tool_input(arguments),
+    };
+    let outcome = run_pre_tool_use_hooks_for_phase(
+        &invocation.session,
+        &invocation.step_context,
+        &invocation.call_id,
+        /*parent_tool_use_id*/ None,
+        &payload,
+        /*tool_cwd*/ None,
+        &invocation.environments.hook_ids(),
+        PreToolUseContextPolicy::Publish,
+        PreToolUsePhase::ResolvedSpawn(&evidence),
+    )
+    .or_cancel_tool(&invocation.cancellation_token)
+    .await?;
+    match outcome {
+        PreToolUseHookResult::Blocked(reason) => Err(FunctionCallError::Blocked(reason)),
+        PreToolUseHookResult::Continue { .. } => Ok(()),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_pre_tool_use_hooks_for_phase(
+    sess: &Arc<Session>,
+    step_context: &StepContext,
+    tool_use_id: &str,
+    parent_tool_use_id: Option<&str>,
+    payload: &PreToolUsePayload,
+    tool_cwd: Option<codex_utils_path_uri::PathUri>,
+    target_environments: &[&str],
+    context_policy: PreToolUseContextPolicy,
+    phase: PreToolUsePhase<'_>,
+) -> PreToolUseHookResult {
     let PreToolUsePayload {
         tool_name,
         tool_input,
@@ -257,7 +336,7 @@ pub(crate) async fn run_pre_tool_use_hooks(
         tool_input: tool_input.clone(),
         review_only: context_policy == PreToolUseContextPolicy::RecordedReview,
     };
-    let preview_runs = hooks.preview_pre_tool_use(&request);
+    let preview_runs = hooks.preview_pre_tool_use_phase(&request, phase);
     emit_hook_started_events(sess, turn_context, preview_runs).await;
 
     let PreToolUseOutcome {
@@ -266,7 +345,7 @@ pub(crate) async fn run_pre_tool_use_hooks(
         block_reason,
         additional_contexts,
         updated_input,
-    } = hooks.run_pre_tool_use(request).await;
+    } = hooks.run_pre_tool_use_phase(request, phase).await;
     match context_policy {
         PreToolUseContextPolicy::Publish => {
             emit_hook_completed_events(sess, turn_context, hook_events).await;
